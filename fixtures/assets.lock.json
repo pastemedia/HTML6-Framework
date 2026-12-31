@@ -1,0 +1,215 @@
+{
+  "schemaVersion": "0.1.0",
+  "assets": {
+    "village@1": {
+      "id": "village",
+      "version": "1",
+      "kind": "model",
+      "path": "assets/village.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -22,
+          -0.2,
+          -22
+        ],
+        "max": [
+          22,
+          5.7,
+          22
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed binary GLB fixture",
+      "sha256": "b65e363c1876fc64a214d1d33ca3ac226634b372c5622568bfe8c7e033bebcf5",
+      "size": 13276
+    },
+    "hero@1": {
+      "id": "hero",
+      "version": "1",
+      "kind": "actor",
+      "path": "assets/hero.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "rigProfile": "humanoid-v1",
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -0.4,
+          0,
+          -0.25
+        ],
+        "max": [
+          0.4,
+          1.72,
+          0.25
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed rigged humanoid GLB with idle/walk/wave clips & morphs",
+      "sha256": "28fec411d8585c215b0c4f9623a8006831c306fbbbf9ca5d1f7a7a71f332e1c7",
+      "size": 10548
+    },
+    "companion@1": {
+      "id": "companion",
+      "version": "1",
+      "kind": "actor",
+      "path": "assets/companion.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "rigProfile": "humanoid-v1",
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -0.4,
+          0,
+          -0.25
+        ],
+        "max": [
+          0.4,
+          1.72,
+          0.25
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed second humanoid actor GLB",
+      "sha256": "d18593b41ae112f8bc788dd7242180fc2a600ff3b8ad4a5b6e54d95f980c2a1d",
+      "size": 10568
+    },
+    "crate@1": {
+      "id": "crate",
+      "version": "1",
+      "kind": "model",
+      "path": "assets/crate.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -0.375,
+          0,
+          -0.375
+        ],
+        "max": [
+          0.375,
+          0.75,
+          0.375
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed prop GLB",
+      "sha256": "3efc240ee8f646d7f340d608e9488bf91268c9d95836778bf7b10e726e0dd952",
+      "size": 1588
+    },
+    "line01@1": {
+      "id": "line01",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/line01.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 dialogue stem",
+      "sha256": "7f8c9c8a47014c5cc2c3eb9518ead2f91bd6b3d20ae8ba5ae2c74150f23020b1",
+      "size": 672044
+    },
+    "line02@1": {
+      "id": "line02",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/line02.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 dialogue stem",
+      "sha256": "780231cc17887a38f83a0923686abf99276e3cfb017aa81b9f14ddd38aa43ec9",
+      "size": 768044
+    },
+    "line03@1": {
+      "id": "line03",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/line03.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 dialogue stem",
+      "sha256": "7652dfee79d213b662a5faa6173f43228bcafe35a0b32053a133c2de73bfd83a",
+      "size": 864044
+    },
+    "line04@1": {
+      "id": "line04",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/line04.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 dialogue stem",
+      "sha256": "63cb1543ac29dc4bb76e86269933da1aec942a62b84328a96e02ad1ac8dd2b3c",
+      "size": 768044
+    },
+    "music-theme@1": {
+      "id": "music-theme",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/music-theme.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 musical score",
+      "sha256": "5af8c784f003c1088bd7e8e13ef38972611c467a544c018f2464de76e4f5cc59",
+      "size": 3072044
+    },
+    "ambience-village@1": {
+      "id": "ambience-village",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/ambience-village.wav",
+      "license": "MIT",
+      "provenance": "Synthesized 48kHz PCM16 village breeze ambience",
+      "sha256": "c67216a4bb8c32f9557013871f97cd92e3ddb5a096c008634b60341474fa1a7c",
+      "size": 2304044
+    },
+    "viseme-line01@1": {
+      "id": "viseme-line01",
+      "version": "1",
+      "kind": "visemes",
+      "path": "visemes/line01.json",
+      "license": "MIT",
+      "provenance": "Rhubarb-compatible viseme cues",
+      "sha256": "4cc4da80856177e4f206fbe5dc5489a2391ade1589cdb2c67f53e953f1fd1d55",
+      "size": 601
+    },
+    "viseme-line02-mni@1": {
+      "id": "viseme-line02-mni",
+      "version": "1",
+      "kind": "visemes",
+      "path": "visemes/line02-mni.json",
+      "license": "MIT",
+      "provenance": "Explicit manual viseme cues for Manipuri/Meitei Mayek",
+      "sha256": "cc4c9fb9582e10f4f041e7a13499f7f089406106ba463a7ee5de30a12ad9d941",
+      "size": 456
+    }
+  }
+}

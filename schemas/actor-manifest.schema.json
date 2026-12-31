@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omega.html6.dev/schemas/actor-manifest.schema.json",
+  "title": "HTML6 Actor Manifest Schema v0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "version", "rig", "skeleton", "clips", "morphTargets", "scale", "bounds", "license"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+    "version": { "type": "string", "minLength": 1 },
+    "rig": { "type": "string", "minLength": 1 },
+    "skeleton": {
+      "type": "object",
+      "required": ["profile", "bones"],
+      "properties": {
+        "profile": { "enum": ["humanoid-v1", "custom"] },
+        "bones": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "clips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "duration"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "duration": { "type": "number", "exclusiveMinimum": 0 },
+          "loop": { "type": "boolean" }
+        }
+      }
+    },
+    "morphTargets": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "voice": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "supportedLanguages": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "costumes": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "scale": { "type": "number", "exclusiveMinimum": 0 },
+    "bounds": {
+      "type": "object",
+      "required": ["min", "max"],
+      "properties": {
+        "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+        "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+      }
+    },
+    "license": { "type": "string", "minLength": 1 }
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omega.html6.dev/schemas/asset-manifest.schema.json",
+  "title": "HTML6 Asset Lock & Manifest Schema v0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "assets"],
+  "properties": {
+    "schemaVersion": { "const": "0.1.0" },
+    "assets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "kind", "path", "sha256", "size", "license"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "version": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["model", "actor", "audio", "matte", "texture", "visemes", "manifest"] },
+          "path": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "size": { "type": "integer", "minimum": 0 },
+          "dependencies": { "type": "array", "items": { "type": "string" } },
+          "thumbnail": { "type": "string" },
+          "author": { "type": "string" },
+          "license": { "type": "string", "minLength": 1 },
+          "compatibleThemes": { "type": "array", "items": { "type": "string" } },
+          "rigProfile": { "type": "string" },
+          "materialProfile": { "type": "string" },
+          "bounds": {
+            "type": "object",
+            "required": ["min", "max"],
+            "properties": {
+              "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+              "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+            }
+          },
+          "provenance": { "type": "string" }
+        }
+      }
+    }
+  }
+}

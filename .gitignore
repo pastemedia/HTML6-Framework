@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.turbo/
+coverage/
+output/
+tmp/
+.html6-cache/
+.html6-checkpoint.json
+*.mp4
+*.webm
+*.aiv
+!fixtures/malformed/*.aiv
+.DS_Store

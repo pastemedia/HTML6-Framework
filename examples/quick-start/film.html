@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HTML6 Quick Start — Arrival (10s @ 24fps)</title>
+  <link rel="stylesheet" href="../../packages/core/dist/html6.min.css">
+  <style>
+    #hero { --h6-position: 0 0 1.8; }
+  </style>
+</head>
+<body>
+<h6-film id="quick-start-film" title="Arrival" fps="24" width="1920" height="1080" seed="42" class="theme-anime quality-auto">
+  <h6-scene id="arrival" duration="10s">
+    <h6-layer kind="world">
+      <h6-world id="village" src="asset:village@1"></h6-world>
+      <h6-prop id="supply-crate" src="asset:crate@1" position="1.4 0 0.4" rotation="0 22 0"></h6-prop>
+      <h6-actor id="hero" src="asset:hero@1" position="0 0 2.2" rotation="0 180 0" class="emotion-happy"></h6-actor>
+    </h6-layer>
+    <h6-light id="sun" class="light-golden-hour shadow-soft"></h6-light>
+    <h6-camera id="cam-arrival" target="hero" class="lens-50 shot-medium"></h6-camera>
+    <h6-timeline>
+      <h6-action id="hero-walk" target="hero" clip="walk" start="0s" end="4s" move-to="0 0 0" rotate-to="0 0 0"></h6-action>
+      <h6-action id="hero-wave" target="hero" clip="wave" start="4s" end="10s" blend-in="0.3s" emotion="happy"></h6-action>
+      <h6-shot id="shot-dolly" camera="cam-arrival" start="0s" end="10s" class="move-dolly-in"></h6-shot>
+      <h6-dialogue id="line-home" actor="hero" start="4.5s" end="8s" lang="en" src="asset:line01@1" visemes="asset:viseme-line01@1">I am home at last.</h6-dialogue>
+      <h6-music id="score" src="asset:music-theme@1" start="0s" end="10s" gain="-10" fade-in="0.5s" fade-out="1s" loop="true"></h6-music>
+      <h6-sound id="breeze" src="asset:ambience-village@1" bus="ambience" start="0s" end="10s" gain="-12" loop="true"></h6-sound>
+    </h6-timeline>
+    <h6-effect id="vignette" type="vignette" start="0s" end="10s" intensity="0.22"></h6-effect>
+    <h6-layer kind="overlay">
+      <h6-subtitle id="subs" class="subtitle-bottom" lang="en"></h6-subtitle>
+    </h6-layer>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

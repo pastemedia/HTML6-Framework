@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Starter: Educational Explainer</title></head>
+<body>
+<h6-film id="starter-explainer" fps="24" width="1280" height="720" class="theme-monoline">
+  <h6-scene id="diagram" duration="6s">
+    <h6-layer kind="world">
+      <h6-world src="asset:village@1"></h6-world>
+      <h6-actor id="guide" src="asset:hero@1" position="0 0 0"></h6-actor>
+    </h6-layer>
+    <h6-light class="light-overcast"></h6-light>
+    <h6-camera id="cam-exp" target="guide" class="lens-35 shot-wide"></h6-camera>
+    <h6-timeline>
+      <h6-action target="guide" clip="wave" start="0s" end="6s"></h6-action>
+      <h6-shot camera="cam-exp" start="0s" end="6s" class="move-dolly-in"></h6-shot>
+      <h6-dialogue actor="guide" start="1s" end="5s" lang="hi" src="asset:line01@1" visemes="asset:viseme-line01@1">नमस्ते — यहाँ हम दृश्य संरचना समझते हैं।</h6-dialogue>
+    </h6-timeline>
+    <h6-layer kind="overlay"><h6-subtitle class="subtitle-bottom" lang="hi"></h6-subtitle></h6-layer>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

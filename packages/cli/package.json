@@ -1,0 +1,36 @@
+{
+  "name": "@omega/html6-cli",
+  "version": "0.1.0",
+  "description": "HTML6 CLI: init, validate, compile, preview, render, pack, inspect, doctor",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "html6": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@omega/html6": "workspace:*",
+    "@omega/html6-ir": "workspace:*",
+    "@omega/html6-compiler": "workspace:*",
+    "@omega/html6-assets": "workspace:*",
+    "@omega/html6-aiv": "workspace:*",
+    "@omega/html6-exporter": "workspace:*",
+    "@omega/html6-ai-sdk": "workspace:*",
+    "@omega/html6-utilities": "workspace:*"
+  }
+}

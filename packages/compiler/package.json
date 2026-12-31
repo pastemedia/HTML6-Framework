@@ -1,0 +1,30 @@
+{
+  "name": "@omega/html6-compiler",
+  "version": "0.1.0",
+  "description": "Declarative HTML6 + CSS parser, validator, and IR compiler",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@omega/html6-ir": "workspace:*",
+    "@omega/html6-components": "workspace:*",
+    "@omega/html6-utilities": "workspace:*",
+    "@omega/html6-themes": "workspace:*",
+    "parse5": "^7.2.1"
+  }
+}

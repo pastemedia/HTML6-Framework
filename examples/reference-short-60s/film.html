@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HTML6 Reference Short — Return to the Village (60s, 1440 frames @ 24fps)</title>
+  <link rel="stylesheet" href="../../packages/core/dist/html6.min.css">
+</head>
+<body>
+<h6-film id="return-to-village" title="Return to the Village" fps="24" width="1920" height="1080" seed="108" class="theme-anime quality-auto">
+  <!-- Scene 1: Establishing Arrival & Walk (0s - 20s, 480 frames) -->
+  <h6-scene id="scene-arrival" duration="20s">
+    <h6-layer kind="world">
+      <h6-world id="s1-village" src="asset:village@1"></h6-world>
+      <h6-prop id="s1-crate" src="asset:crate@1" position="1.8 0 -0.8" rotation="0 18 0"></h6-prop>
+      <h6-actor id="hero" src="asset:hero@1" position="-0.5 0 4.5" rotation="0 180 0"></h6-actor>
+      <h6-actor id="companion" src="asset:companion@1" position="0.9 0 -1.2" rotation="0 -15 0" class="emotion-happy"></h6-actor>
+    </h6-layer>
+    <h6-light id="s1-sun" class="light-golden-hour shadow-soft"></h6-light>
+    <h6-camera id="cam-est" target="hero" class="lens-24 shot-establishing"></h6-camera>
+    <h6-camera id="cam-wide" target="hero" class="lens-35 shot-wide"></h6-camera>
+    <h6-timeline>
+      <!-- Shot 1: Establishing crane down -->
+      <h6-shot id="shot-1-establishing" camera="cam-est" start="0s" end="10s" class="move-crane-down"></h6-shot>
+      <!-- Shot 2: Wide tracking follow -->
+      <h6-shot id="shot-2-wide-walk" camera="cam-wide" start="10s" end="20s" class="move-dolly-in"></h6-shot>
+
+      <h6-action id="s1-hero-walk" target="hero" clip="walk" start="0s" end="16s" move-to="-0.7 0 -0.4" rotate-to="0 155 0"></h6-action>
+      <h6-action id="s1-hero-idle" target="hero" clip="idle" start="16s" end="20s" blend-in="0.4s" emotion="happy"></h6-action>
+      <h6-action id="s1-comp-wave" target="companion" clip="wave" start="11s" end="20s" emotion="happy"></h6-action>
+
+      <h6-dialogue id="dlg-1" actor="hero" start="12s" end="15.5s" lang="en" src="asset:line01@1" visemes="asset:viseme-line01@1">The valley still glows the way I remembered.</h6-dialogue>
+      <h6-music id="s1-music" src="asset:music-theme@1" start="0s" end="20s" gain="-9" fade-in="1s" fade-out="0.5s" loop="true"></h6-music>
+      <h6-sound id="s1-breeze" src="asset:ambience-village@1" bus="ambience" start="0s" end="20s" gain="-11" loop="true"></h6-sound>
+    </h6-timeline>
+    <h6-layer kind="overlay">
+      <h6-subtitle id="s1-subs" class="subtitle-cinema" lang="en"></h6-subtitle>
+    </h6-layer>
+  </h6-scene>
+
+  <h6-transition id="tr-1-2" type="crossfade" duration="0.5s"></h6-transition>
+
+  <!-- Scene 2: Reunion Dialogue (20s - 45s, 600 frames) -->
+  <h6-scene id="scene-reunion" duration="25s">
+    <h6-layer kind="world">
+      <h6-world id="s2-village" src="asset:village@1"></h6-world>
+      <h6-prop id="s2-crate" src="asset:crate@1" position="1.8 0 -0.8" rotation="0 18 0"></h6-prop>
+      <h6-actor id="hero-s2" src="asset:hero@1" position="-0.9 0 -0.6" rotation="0 75 0" class="emotion-happy"></h6-actor>
+      <h6-actor id="companion-s2" src="asset:companion@1" position="0.9 0 -0.6" rotation="0 -75 0" class="emotion-happy"></h6-actor>
+    </h6-layer>
+    <h6-light id="s2-sun" class="light-golden-hour shadow-soft"></h6-light>
+    <h6-camera id="cam-ots-hero" target="companion-s2" secondary-target="hero-s2" class="lens-50 shot-ots"></h6-camera>
+    <h6-camera id="cam-cu-hero" target="hero-s2" class="lens-85 shot-closeup"></h6-camera>
+    <h6-camera id="cam-cu-comp" target="companion-s2" class="lens-85 shot-closeup"></h6-camera>
+    <h6-timeline>
+      <!-- Shot 3: Over-the-shoulder greeting -->
+      <h6-shot id="shot-3-ots" camera="cam-ots-hero" start="0s" end="9s" class="move-static" director-override="true"></h6-shot>
+      <!-- Shot 4: Close-up hero reply -->
+      <h6-shot id="shot-4-cu-hero" camera="cam-cu-hero" start="9s" end="17s" class="move-dolly-in"></h6-shot>
+      <!-- Shot 5: Close-up companion response -->
+      <h6-shot id="shot-5-cu-comp" camera="cam-cu-comp" start="17s" end="25s" class="move-handheld"></h6-shot>
+
+      <h6-action id="s2-hero-idle" target="hero-s2" clip="idle" start="0s" end="25s" emotion="happy"></h6-action>
+      <h6-action id="s2-comp-wave" target="companion-s2" clip="wave" start="0s" end="5s" emotion="happy"></h6-action>
+      <h6-action id="s2-comp-idle" target="companion-s2" clip="idle" start="5s" end="25s" blend-in="0.4s" emotion="happy"></h6-action>
+
+      <!-- Multilingual dialogue demonstrating explicit manual Manipuri/Meitei Mayek visemes -->
+      <h6-dialogue id="dlg-2" actor="companion-s2" start="2s" end="6s" lang="mni" src="asset:line02@1" visemes="asset:viseme-line02-mni@1">ꯂꯥꯛꯄꯗ ꯍꯔꯥꯎꯖꯔꯤ — Welcome back, my friend.</h6-dialogue>
+      <h6-dialogue id="dlg-3" actor="hero-s2" start="10s" end="14.5s" lang="en" src="asset:line03@1" visemes="asset:viseme-line01@1">Every lantern is lit. We can build something new here.</h6-dialogue>
+      <h6-dialogue id="dlg-4" actor="companion-s2" start="18.5s" end="22.5s" lang="en" src="asset:line04@1" visemes="asset:viseme-line01@1">Then let us begin before dusk settles.</h6-dialogue>
+
+      <h6-music id="s2-music" src="asset:music-theme@1" start="0s" end="25s" gain="-10" fade-in="0.5s" fade-out="0.5s" loop="true"></h6-music>
+      <h6-sound id="s2-breeze" src="asset:ambience-village@1" bus="ambience" start="0s" end="25s" gain="-12" loop="true"></h6-sound>
+    </h6-timeline>
+    <h6-layer kind="overlay">
+      <h6-subtitle id="s2-subs" class="subtitle-cinema" lang="en"></h6-subtitle>
+    </h6-layer>
+  </h6-scene>
+
+  <h6-transition id="tr-2-3" type="fade" duration="0.5s"></h6-transition>
+
+  <!-- Scene 3: Closing Two-Shot & Orbit Finale (45s - 60s, 360 frames) -->
+  <h6-scene id="scene-finale" duration="15s">
+    <h6-layer kind="world">
+      <h6-world id="s3-village" src="asset:village@1"></h6-world>
+      <h6-actor id="hero-s3" src="asset:hero@1" position="-0.7 0 -0.6" rotation="0 15 0" class="emotion-happy"></h6-actor>
+      <h6-actor id="companion-s3" src="asset:companion@1" position="0.7 0 -0.6" rotation="0 -15 0" class="emotion-happy"></h6-actor>
+    </h6-layer>
+    <h6-light id="s3-sun" class="light-golden-hour shadow-soft"></h6-light>
+    <h6-camera id="cam-twoshot" target="hero-s3" secondary-target="companion-s3" class="lens-50 shot-two-shot"></h6-camera>
+    <h6-camera id="cam-finale" target="hero-s3" secondary-target="companion-s3" class="lens-35 shot-wide"></h6-camera>
+    <h6-timeline>
+      <!-- Shot 6: Balanced two-shot -->
+      <h6-shot id="shot-6-twoshot" camera="cam-twoshot" start="0s" end="7s" class="move-orbit"></h6-shot>
+      <!-- Shot 7: Crane up pullback finale -->
+      <h6-shot id="shot-7-finale" camera="cam-finale" start="7s" end="15s" class="move-crane-up"></h6-shot>
+
+      <h6-action id="s3-hero-walk" target="hero-s3" clip="walk" start="5s" end="15s" move-to="-0.7 0 -3.2" rotate-to="0 180 0"></h6-action>
+      <h6-action id="s3-comp-walk" target="companion-s3" clip="walk" start="5s" end="15s" move-to="0.7 0 -3.2" rotate-to="0 180 0"></h6-action>
+      <h6-music id="s3-music" src="asset:music-theme@1" start="0s" end="15s" gain="-8" fade-in="0.5s" fade-out="2s" loop="true"></h6-music>
+      <h6-sound id="s3-breeze" src="asset:ambience-village@1" bus="ambience" start="0s" end="15s" gain="-11" loop="true"></h6-sound>
+    </h6-timeline>
+    <h6-effect id="s3-vignette" type="vignette" start="0s" end="15s" intensity="0.3"></h6-effect>
+    <h6-layer kind="overlay">
+      <h6-subtitle id="s3-subs" class="subtitle-cinema" lang="en"></h6-subtitle>
+    </h6-layer>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

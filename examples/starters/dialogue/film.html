@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Starter: Two-Actor Dialogue</title></head>
+<body>
+<h6-film id="starter-dialogue" fps="24" width="1280" height="720" class="theme-semiflat">
+  <h6-scene id="chat" duration="8s">
+    <h6-layer kind="world">
+      <h6-world src="asset:village@1"></h6-world>
+      <h6-actor id="a1" src="asset:hero@1" position="-0.8 0 0" rotation="0 70 0"></h6-actor>
+      <h6-actor id="a2" src="asset:companion@1" position="0.8 0 0" rotation="0 -70 0"></h6-actor>
+    </h6-layer>
+    <h6-light class="light-studio"></h6-light>
+    <h6-camera id="cam-two" target="a1" secondary-target="a2" class="lens-50 shot-two-shot"></h6-camera>
+    <h6-timeline>
+      <h6-shot camera="cam-two" start="0s" end="8s" class="move-static"></h6-shot>
+      <h6-dialogue actor="a1" start="0.5s" end="4s" src="asset:line01@1">Ready for the first take?</h6-dialogue>
+      <h6-dialogue actor="a2" start="4.2s" end="7.8s" src="asset:line02@1">Lights, camera, declarative HTML6!</h6-dialogue>
+    </h6-timeline>
+    <h6-layer kind="overlay"><h6-subtitle class="subtitle-bottom"></h6-subtitle></h6-layer>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

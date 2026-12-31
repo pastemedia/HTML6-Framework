@@ -1,0 +1,32 @@
+{
+  "name": "@omega/html6-exporter",
+  "version": "0.1.0",
+  "description": "Resumable checkpointed Playwright WebGL2 + FFmpeg frame & video exporter",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@omega/html6": "workspace:*",
+    "@omega/html6-ir": "workspace:*",
+    "@omega/html6-compiler": "workspace:*",
+    "@omega/html6-audio": "workspace:*",
+    "@omega/html6-assets": "workspace:*",
+    "@omega/html6-timeline": "workspace:*",
+    "playwright-core": "^1.50.0"
+  }
+}

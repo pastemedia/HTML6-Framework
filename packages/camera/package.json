@@ -1,0 +1,27 @@
+{
+  "name": "@omega/html6-camera",
+  "version": "0.1.0",
+  "description": "36mm filmback camera solver, 13 cinematography presets, continuity checker",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@omega/html6-ir": "workspace:*",
+    "@omega/html6-timeline": "workspace:*"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omega.html6.dev/schemas/aiv-manifest.schema.json",
+  "title": "AIV Portable Film Package Manifest Schema (Provisional v0.1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["aivVersion", "runtimeVersion", "filmId", "entryHtml", "irPath", "lockfilePath", "rendererRequirements", "trustedScript", "files"],
+  "properties": {
+    "aivVersion": { "const": "0.1.0-provisional" },
+    "runtimeVersion": { "type": "string", "minLength": 1 },
+    "filmId": { "type": "string", "minLength": 1 },
+    "title": { "type": "string" },
+    "entryHtml": { "const": "film.html" },
+    "entryCss": { "type": "string" },
+    "entryJs": { "type": "string" },
+    "irPath": { "const": "scene.ir.json" },
+    "lockfilePath": { "const": "assets.lock.json" },
+    "previewPath": { "type": "string" },
+    "trustedScript": { "type": "boolean" },
+    "rendererRequirements": {
+      "type": "object",
+      "required": ["minBackend"],
+      "properties": {
+        "minBackend": { "enum": ["canvas2d", "webgl2", "webgpu"] },
+        "minVramMB": { "type": "integer", "minimum": 0 },
+        "themes": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["sha256", "size"],
+        "properties": {
+          "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+          "size": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}

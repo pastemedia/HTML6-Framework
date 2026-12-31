@@ -1,0 +1,20 @@
+{
+  "name": "@omega/html6-playground",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive HTML6 film playground",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@omega/html6": "workspace:*",
+    "@omega/html6-themes": "workspace:*",
+    "@omega/html6-utilities": "workspace:*"
+  }
+}

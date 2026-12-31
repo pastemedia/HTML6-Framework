@@ -1,0 +1,336 @@
+export type AttributeValueType =
+  | "id"
+  | "idref"
+  | "asset-uri"
+  | "duration"
+  | "fps"
+  | "vec3"
+  | "number"
+  | "integer"
+  | "enum"
+  | "string"
+  | "boolean"
+  | "class-list";
+
+export interface AttributeDefinition {
+  type: AttributeValueType;
+  required?: boolean;
+  values?: readonly string[];
+  default?: string | number | boolean;
+  description: string;
+}
+
+export interface ComponentDefinition {
+  tag: string;
+  category: "root" | "structure" | "stage" | "cinematography" | "timeline" | "audio" | "post" | "overlay" | "plugin";
+  description: string;
+  allowsTextContent?: boolean;
+  allowedParents: readonly string[];
+  allowedChildren: readonly string[];
+  attributes: Record<string, AttributeDefinition>;
+  pluginVersion?: string;
+}
+
+const COMMON_ATTRS: Record<string, AttributeDefinition> = {
+  id: { type: "id", description: "Unique element identifier within the film." },
+  class: { type: "class-list", description: "HTML6 CSS utility and preset classes." },
+  style: { type: "string", description: "Inline --h6-* custom property declarations." }
+};
+
+const TRANSFORM_ATTRS: Record<string, AttributeDefinition> = {
+  position: { type: "vec3", default: "0 0 0", description: "World position in metres (x y z, right-handed Y-up)." },
+  rotation: { type: "vec3", default: "0 0 0", description: "Euler rotation in degrees (rx ry rz)." },
+  scale: { type: "vec3", default: "1 1 1", description: "Scale vector (sx sy sz)." },
+  visible: { type: "boolean", default: true, description: "Initial visibility." }
+};
+
+export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
+  {
+    tag: "h6-film",
+    category: "root",
+    description: "Root film container defining rational FPS, output resolution, seed, theme, and quality profile.",
+    allowedParents: ["body", "div", "main", "section", "document"],
+    allowedChildren: ["h6-scene", "h6-transition"],
+    attributes: {
+      ...COMMON_ATTRS,
+      id: { type: "id", required: true, description: "Film identifier." },
+      fps: { type: "fps", required: true, default: "24", description: "Rational or integer FPS (e.g. 24, 25, 30000/1001)." },
+      width: { type: "integer", required: true, default: 1920, description: "Output frame width in pixels." },
+      height: { type: "integer", required: true, default: 1080, description: "Output frame height in pixels." },
+      seed: { type: "integer", default: 42, description: "Deterministic PRNG seed." },
+      theme: { type: "string", default: "semiflat", description: "Default theme pack ID." },
+      quality: { type: "enum", values: ["low", "medium", "high", "auto"], default: "auto", description: "Render quality profile." },
+      title: { type: "string", description: "Human-readable film title." }
+    }
+  },
+  {
+    tag: "h6-scene",
+    category: "structure",
+    description: "Scene container with a local clock and duration.",
+    allowedParents: ["h6-film"],
+    allowedChildren: [
+      "h6-layer",
+      "h6-camera",
+      "h6-light",
+      "h6-timeline",
+      "h6-effect",
+      "h6-subtitle",
+      "h6-world",
+      "h6-prop",
+      "h6-actor"
+    ],
+    attributes: {
+      ...COMMON_ATTRS,
+      id: { type: "id", required: true, description: "Unique scene ID." },
+      duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms)." }
+    }
+  },
+  {
+    tag: "h6-layer",
+    category: "structure",
+    description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
+    allowedParents: ["h6-scene"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-actor", "h6-effect", "h6-subtitle"],
+    attributes: {
+      ...COMMON_ATTRS,
+      kind: {
+        type: "enum",
+        required: true,
+        values: ["sky", "matte", "world", "effects", "overlay"],
+        description: "Logical render layer kind."
+      }
+    }
+  },
+  {
+    tag: "h6-world",
+    category: "stage",
+    description: "Environment / stage glTF asset instance.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      ...TRANSFORM_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Asset URI (asset:name@version) or local relative path." }
+    }
+  },
+  {
+    tag: "h6-prop",
+    category: "stage",
+    description: "Reusable 3D prop glTF asset instance.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      ...TRANSFORM_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Asset URI or local relative path." }
+    }
+  },
+  {
+    tag: "h6-actor",
+    category: "stage",
+    description: "Rigged character actor with skeletal clips and facial morph channels.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      ...TRANSFORM_ATTRS,
+      id: { type: "id", required: true, description: "Unique actor ID." },
+      src: { type: "asset-uri", required: true, description: "Actor GLB asset URI or relative path." },
+      costume: { type: "string", description: "Optional costume variant name." },
+      emotion: { type: "string", description: "Initial facial emotion preset." }
+    }
+  },
+  {
+    tag: "h6-camera",
+    category: "cinematography",
+    description: "Virtual camera with 36 mm filmback solver, lens, target, and framing preset.",
+    allowedParents: ["h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      id: { type: "id", required: true, description: "Unique camera ID." },
+      target: { type: "idref", description: "Primary subject actor/prop ID." },
+      "secondary-target": { type: "idref", description: "Secondary subject ID for two-shot or over-shoulder framing." },
+      position: { type: "vec3", description: "Explicit camera position override (metres)." },
+      "look-at": { type: "vec3", description: "Explicit camera look-at point override (metres)." },
+      lens: { type: "number", default: 50, description: "Focal length in millimetres." },
+      "sensor-width": { type: "number", default: 36, description: "Horizontal filmback width in mm (default 36)." },
+      near: { type: "number", default: 0.1, description: "Near clip plane in metres." },
+      far: { type: "number", default: 500, description: "Far clip plane in metres." },
+      framing: {
+        type: "enum",
+        values: ["wide", "medium", "close-up", "extreme-close-up", "over-shoulder", "two-shot", "establishing", "custom"],
+        description: "Cinematography framing preset."
+      }
+    }
+  },
+  {
+    tag: "h6-light",
+    category: "cinematography",
+    description: "Scene lighting preset or explicit light source.",
+    allowedParents: ["h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      type: {
+        type: "enum",
+        values: ["golden-hour", "studio", "moonlight", "noir", "overcast", "directional", "point", "spot", "ambient"],
+        description: "Light preset or emitter type."
+      },
+      color: { type: "string", description: "Hex color (e.g. #ffd7a8)." },
+      intensity: { type: "number", description: "Light intensity multiplier." },
+      position: { type: "vec3", description: "Light position in metres." },
+      shadow: { type: "boolean", default: true, description: "Whether this light casts shadows." }
+    }
+  },
+  {
+    tag: "h6-timeline",
+    category: "timeline",
+    description: "Deterministic container for scene shots, actions, dialogue, and audio tracks.",
+    allowedParents: ["h6-scene"],
+    allowedChildren: ["h6-shot", "h6-action", "h6-dialogue", "h6-music", "h6-sound", "h6-effect"],
+    attributes: {
+      ...COMMON_ATTRS
+    }
+  },
+  {
+    tag: "h6-shot",
+    category: "timeline",
+    description: "Camera selection and motion span on the scene timeline (half-open [start, end)).",
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      camera: { type: "idref", required: true, description: "Camera ID to activate." },
+      start: { type: "duration", required: true, description: "Shot start time." },
+      end: { type: "duration", required: true, description: "Shot end time (exclusive)." },
+      motion: {
+        type: "enum",
+        values: ["static", "dolly-in", "dolly-out", "orbit", "pan-left", "pan-right", "crane-up", "crane-down", "tracking", "rack-focus", "handheld"],
+        description: "Camera motion preset."
+      },
+      priority: { type: "integer", default: 0, description: "Explicit priority for overlapping shots." },
+      "director-override": { type: "boolean", default: false, description: "Bypass continuity warnings explicitly." }
+    }
+  },
+  {
+    tag: "h6-action",
+    category: "timeline",
+    description: "Skeletal clip, transform, or facial emotion evaluation span on an actor or prop.",
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      target: { type: "idref", required: true, description: "Target actor or prop ID." },
+      clip: { type: "string", required: true, description: "Animation clip name (e.g. walk, idle, wave)." },
+      start: { type: "duration", required: true, description: "Action start time." },
+      end: { type: "duration", required: true, description: "Action end time (exclusive)." },
+      speed: { type: "number", default: 1, description: "Playback speed multiplier." },
+      loop: { type: "enum", values: ["once", "repeat", "pingpong"], default: "repeat", description: "Clip looping mode." },
+      "blend-in": { type: "duration", default: "0s", description: "Cross-fade blend-in duration." },
+      "blend-out": { type: "duration", default: "0s", description: "Cross-fade blend-out duration." },
+      additive: { type: "boolean", default: false, description: "Apply as additive layer." },
+      priority: { type: "integer", default: 0, description: "Explicit track priority." },
+      emotion: { type: "string", description: "Facial emotion preset during action." },
+      "move-to": { type: "vec3", description: "Optional destination position in metres." },
+      "rotate-to": { type: "vec3", description: "Optional destination Euler rotation in degrees." },
+      easing: { type: "enum", values: ["step", "linear", "cubic"], default: "cubic", description: "Interpolation mode." }
+    }
+  },
+  {
+    tag: "h6-dialogue",
+    category: "audio",
+    description: "Actor spoken dialogue with audio stem, optional viseme timing file, and subtitle text.",
+    allowsTextContent: true,
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      actor: { type: "idref", required: true, description: "Speaking actor ID." },
+      start: { type: "duration", required: true, description: "Dialogue start time." },
+      end: { type: "duration", description: "Optional explicit end time." },
+      duration: { type: "duration", description: "Optional duration if end is omitted." },
+      src: { type: "asset-uri", required: true, description: "Audio asset URI or path." },
+      lang: { type: "string", default: "en", description: "BCP-47 language tag (e.g. en, mni, bn, hi)." },
+      visemes: { type: "asset-uri", description: "Optional explicit phoneme/viseme timing asset URI." },
+      gain: { type: "number", default: 0, description: "Gain in dB." }
+    }
+  },
+  {
+    tag: "h6-music",
+    category: "audio",
+    description: "Music bus audio track.",
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Music audio asset URI." },
+      start: { type: "duration", required: true, description: "Track start time." },
+      end: { type: "duration", description: "Optional explicit end time." },
+      gain: { type: "number", default: -8, description: "Gain in dB." },
+      "fade-in": { type: "duration", default: "0.5s", description: "Fade-in duration." },
+      "fade-out": { type: "duration", default: "0.5s", description: "Fade-out duration." },
+      loop: { type: "boolean", default: false, description: "Loop audio to fill range." }
+    }
+  },
+  {
+    tag: "h6-sound",
+    category: "audio",
+    description: "Sound effects or ambience audio track.",
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Sound asset URI." },
+      start: { type: "duration", required: true, description: "Sound start time." },
+      end: { type: "duration", description: "Optional explicit end time." },
+      bus: { type: "enum", values: ["effects", "ambience"], default: "effects", description: "Audio mixer bus." },
+      gain: { type: "number", default: -3, description: "Gain in dB." },
+      pan: { type: "number", default: 0, description: "Stereo pan (-1 left to +1 right)." },
+      "fade-in": { type: "duration", default: "0s", description: "Fade-in duration." },
+      "fade-out": { type: "duration", default: "0s", description: "Fade-out duration." },
+      loop: { type: "boolean", default: false, description: "Loop audio." }
+    }
+  },
+  {
+    tag: "h6-transition",
+    category: "structure",
+    description: "Edit transition between adjacent scenes.",
+    allowedParents: ["h6-film"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      type: { type: "enum", required: true, values: ["cut", "fade", "crossfade", "dip-to-black"], description: "Transition type." },
+      duration: { type: "duration", required: true, description: "Transition duration." },
+      from: { type: "idref", description: "Optional explicit source scene ID." },
+      to: { type: "idref", description: "Optional explicit destination scene ID." }
+    }
+  },
+  {
+    tag: "h6-effect",
+    category: "post",
+    description: "Registered visual or post-processing effect.",
+    allowedParents: ["h6-scene", "h6-layer", "h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, fog, rain)." },
+      start: { type: "duration", default: "0s", description: "Effect start time." },
+      end: { type: "duration", description: "Effect end time." },
+      intensity: { type: "number", default: 0.5, description: "Normalized intensity [0..2]." }
+    }
+  },
+  {
+    tag: "h6-subtitle",
+    category: "overlay",
+    description: "Text overlay binding displaying scene dialogue or explicit subtitle tracks.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      track: { type: "string", description: "Optional external subtitle track URI." },
+      lang: { type: "string", default: "en", description: "Language filter or display language." },
+      position: { type: "enum", values: ["bottom", "top", "cinema"], default: "bottom", description: "Overlay placement." }
+    }
+  }
+];

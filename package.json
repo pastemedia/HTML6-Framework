@@ -1,0 +1,37 @@
+{
+  "name": "@omega/html6-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Omega HTML6 Framework — declarative HTML/CSS cinematic authoring framework (independent framework, not a browser standard)",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
+  "scripts": {
+    "build": "pnpm -r --workspace-concurrency=4 run build",
+    "typecheck": "pnpm -r --workspace-concurrency=4 run typecheck",
+    "clean": "pnpm -r run clean",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "vitest run tests/e2e",
+    "generate:fixtures": "tsx scripts/generate-fixtures.ts",
+    "check:bundles": "tsx benchmarks/bundle-budget.ts",
+    "bench": "tsx benchmarks/token-comparison.ts && tsx benchmarks/render-baseline.ts",
+    "html6": "node packages/cli/dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/three": "^0.172.0",
+    "esbuild": "^0.24.2",
+    "fflate": "^0.8.2",
+    "js-tiktoken": "^1.0.19",
+    "playwright-core": "^1.50.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.4"
+  }
+}

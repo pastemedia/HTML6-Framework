@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Omega HTML6 Framework Documentation</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; color: #0f172a; background: #f8fafc; line-height: 1.55; }
+    .banner { background: #0f172a; color: #e2e8f0; padding: 10px 24px; font-size: 13px; border-bottom: 3px solid #0284c7; }
+    .layout { display: grid; grid-template-columns: 240px 1fr; max-width: 1240px; margin: 0 auto; gap: 28px; padding: 24px; }
+    nav { position: sticky; top: 20px; align-self: start; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; }
+    nav a { display: block; padding: 6px 0; color: #334155; text-decoration: none; font-size: 14px; font-weight: 500; }
+    nav a:hover { color: #0284c7; }
+    section { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 24px; margin-bottom: 20px; }
+    h1, h2 { margin-top: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { background: #f1f5f9; }
+    code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; font-size: 12.5px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px; border-radius: 8px; overflow: auto; }
+    .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+    .theme-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
+    .swatch-row { display: flex; gap: 6px; margin-top: 8px; }
+    .swatch { width: 22px; height: 22px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.15); }
+  </style>
+</head>
+<body>
+  <div class="banner">
+    <strong>Independent Framework Disclaimer:</strong> Omega HTML6 Framework (<code>@omega/html6</code>) is an independent MIT-licensed cinematic authoring framework — not a browser standard or official successor to HTML5.
+  </div>
+  <div class="layout">
+    <nav>
+      <strong>HTML6 v0.1 Docs</strong>
+      <a href="#quickstart">Quick Start</a>
+      <a href="#components">Components</a>
+      <a href="#utilities">CSS Utilities</a>
+      <a href="#themes">Theme Packs</a>
+      <a href="#cli">CLI Reference</a>
+      <a href="#catalogue">AI Catalogue JSON</a>
+    </nav>
+    <main>
+      <section id="quickstart">
+        <h1>Omega HTML6 Framework</h1>
+        <p><strong>Write films like websites.</strong> Author 2D, 2.5D, and 3D films using standard hyphenated custom elements (<code>h6-*</code>), Bootstrap-style <code>--h6-*</code> CSS utilities, and deterministic frame evaluation.</p>
+        <pre><code>pnpm html6 init my-film
+pnpm html6 validate my-film/film.html
+pnpm html6 render my-film/film.html --format mp4 --output my-film.mp4</code></pre>
+      </section>
+      <section id="components">
+        <h2>Component Registry</h2>
+        <div id="components-table"></div>
+      </section>
+      <section id="utilities">
+        <h2>CSS Utility Reference</h2>
+        <p>Precedence: <code>defaults &lt; theme &lt; component preset &lt; utility (stylesheet order) &lt; user stylesheet &lt; timeline</code>.</p>
+        <div id="utilities-table"></div>
+      </section>
+      <section id="themes">
+        <h2>Theme Packs</h2>
+        <div id="themes-grid" class="theme-grid"></div>
+      </section>
+      <section id="cli">
+        <h2>CLI &amp; Troubleshooting</h2>
+        <p>Run <code>html6 doctor</code> to verify Node 22+, Chrome WebGL2, and FFmpeg/ffprobe availability. All CLI commands operate offline using project-local paths and return machine-readable JSON with <code>--json</code>.</p>
+      </section>
+      <section id="catalogue">
+        <h2>Machine-Readable Component Catalogue</h2>
+        <button id="download-catalogue" style="padding:8px 14px;border-radius:6px;border:1px solid #0284c7;background:#0284c7;color:#fff;cursor:pointer;">Download catalogue.json</button>
+        <pre id="catalogue-preview" style="max-height:280px;margin-top:12px;"></pre>
+      </section>
+    </main>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Starter: Animated Short</title></head>
+<body>
+<h6-film id="starter-animated-short" fps="24" width="1920" height="1080" class="theme-painterly">
+  <h6-scene id="prologue" duration="8s">
+    <h6-layer kind="world">
+      <h6-world src="asset:village@1"></h6-world>
+      <h6-actor id="traveler" src="asset:hero@1" position="-1 0 2"></h6-actor>
+    </h6-layer>
+    <h6-light class="light-golden-hour"></h6-light>
+    <h6-camera id="cam-pro" target="traveler" class="lens-50 shot-medium"></h6-camera>
+    <h6-timeline>
+      <h6-action target="traveler" clip="walk" start="0s" end="8s" move-to="0 0 -1"></h6-action>
+      <h6-shot camera="cam-pro" start="0s" end="8s" class="move-crane-up"></h6-shot>
+      <h6-sound src="asset:ambience-village@1" bus="ambience" start="0s" end="8s" loop="true"></h6-sound>
+    </h6-timeline>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

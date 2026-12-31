@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HTML6 Player — Portable .aiv &amp; HTML6 Film Player</title>
+  <style>
+    body { margin: 0; background: #0a0c10; color: #f1f5f9; font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; padding: 20px; }
+    .player-shell { width: min(980px, 100%); background: #141822; border: 1px solid #263042; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+    canvas { width: 100%; aspect-ratio: 16/9; background: #000; border-radius: 8px; }
+    .bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    input[type="range"] { flex: 1; }
+    button, label.btn { background: #222b3d; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+    .meta { font-size: 12px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="player-shell">
+    <div class="bar" style="justify-content: space-between;">
+      <strong>HTML6 Portable Film Player</strong>
+      <label class="btn">Open .aiv or .html <input id="file-input" type="file" accept=".aiv,.html" hidden></label>
+    </div>
+    <canvas id="player-canvas" width="960" height="540"></canvas>
+    <div class="bar">
+      <button id="play-btn">Play</button>
+      <button id="pause-btn">Pause</button>
+      <input id="scrub" type="range" min="0" max="239" value="0">
+      <span id="status" class="meta">Ready — drop or select an .aiv archive</span>
+    </div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

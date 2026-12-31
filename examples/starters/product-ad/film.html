@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Starter: Product Showcase Ad</title></head>
+<body>
+<h6-film id="starter-product-ad" fps="24" width="1920" height="1080" class="theme-pbr">
+  <h6-scene id="hero-reveal" duration="6s">
+    <h6-layer kind="world">
+      <h6-prop id="product" src="asset:crate@1" position="0 0 0"></h6-prop>
+    </h6-layer>
+    <h6-light class="light-studio shadow-soft"></h6-light>
+    <h6-camera id="cam-orbit" target="product" class="lens-85 shot-medium"></h6-camera>
+    <h6-timeline>
+      <h6-shot camera="cam-orbit" start="0s" end="6s" class="move-orbit"></h6-shot>
+      <h6-music src="asset:music-theme@1" start="0s" end="6s" gain="-6"></h6-music>
+    </h6-timeline>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "@omega/html6-player",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone HTML6 and .aiv film player",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@omega/html6": "workspace:*",
+    "@omega/html6-aiv": "workspace:*"
+  }
+}

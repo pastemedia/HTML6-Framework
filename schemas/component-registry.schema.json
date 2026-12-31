@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://omega.html6.dev/schemas/component-registry.schema.json",
+  "title": "HTML6 Component Registry Schema v0.1.0",
+  "type": "object",
+  "required": ["registryVersion", "components"],
+  "properties": {
+    "registryVersion": { "type": "string" },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["tag", "category", "description", "attributes", "allowedParents", "allowedChildren"],
+        "properties": {
+          "tag": { "type": "string", "pattern": "^[a-z][a-z0-9]*-[a-z0-9-]+$" },
+          "category": { "type": "string" },
+          "description": { "type": "string" },
+          "allowsTextContent": { "type": "boolean" },
+          "allowedParents": { "type": "array", "items": { "type": "string" } },
+          "allowedChildren": { "type": "array", "items": { "type": "string" } },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["type"],
+              "properties": {
+                "type": { "enum": ["id", "idref", "asset-uri", "duration", "fps", "vec3", "number", "integer", "enum", "string", "boolean", "class-list"] },
+                "required": { "type": "boolean" },
+                "values": { "type": "array", "items": { "type": "string" } },
+                "default": {},
+                "description": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

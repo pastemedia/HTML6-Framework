@@ -1,0 +1,950 @@
+import {
+  computeIRHash,
+  parseRationalFps,
+  parseTimeToFrames,
+  validateSceneIR,
+  type ActionIR,
+  type ActorNodeIR,
+  type AssetReferenceIR,
+  type AudioBus,
+  type AudioClipIR,
+  type CameraFraming,
+  type CameraIR,
+  type CameraMotion,
+  type Diagnostic,
+  type DialogueIR,
+  type EffectIR,
+  type LayerIR,
+  type LayerKind,
+  type LightIR,
+  type LightPreset,
+  type LoopMode,
+  type InterpolationMode,
+  type PropNodeIR,
+  type QualityProfile,
+  type RationalFps,
+  type ResolvedStyles,
+  type SceneIR,
+  type SceneNodeIR,
+  type ShotIR,
+  type SourceLocation,
+  type SubtitleIR,
+  type TransformIR,
+  type TransitionIR,
+  type TransitionType,
+  type Vec3,
+  type WorldNodeIR
+} from "@omega/html6-ir";
+import { defaultComponentRegistry, type ComponentRegistry } from "@omega/html6-components";
+import {
+  compileUtilitiesCss,
+  resolveCascade,
+  type UserStyleRule
+} from "@omega/html6-utilities";
+import { defaultThemeRegistry, type ThemeRegistry } from "@omega/html6-themes";
+import { parseCssRules, parseInlineStyle } from "./css-parser.js";
+import { parseDomElement, parseHtml6Document, type ParsedDocument, type ParsedElementNode } from "./parser.js";
+
+export interface CompileOptions {
+  file?: string;
+  css?: string;
+  strict?: boolean;
+  offline?: boolean;
+  allowUntrustedScripts?: boolean;
+  seedOverride?: number;
+  registry?: ComponentRegistry;
+  themes?: ThemeRegistry;
+}
+
+export interface CompileResult {
+  ok: boolean;
+  ir?: SceneIR;
+  diagnostics: Diagnostic[];
+  usedClasses: string[];
+  compiledCss: string;
+}
+
+const COMPILER_VERSION = "0.1.0";
+
+function parseVec3(raw: string | undefined, fallback: Vec3): { value: Vec3; valid: boolean } {
+  if (!raw) return { value: fallback, valid: true };
+  const parts = raw.trim().split(/\s+/).map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return { value: fallback, valid: false };
+  }
+  return { value: [parts[0]!, parts[1]!, parts[2]!], valid: true };
+}
+
+function parseBool(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  const v = raw.trim().toLowerCase();
+  if (v === "false" || v === "0" || v === "no") return false;
+  if (v === "true" || v === "1" || v === "yes" || v === "") return true;
+  return fallback;
+}
+
+function parseMm(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const cleaned = raw.trim().replace(/mm$/i, "");
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function splitClasses(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw.trim().split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Sanitizes overlay/subtitle text by stripping HTML tags and control characters.
+ */
+export function sanitizeOverlayText(raw: string): string {
+  return raw
+    .replace(/<[^>]*>/g, "")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isUnsafeAssetUri(uri: string, offline: boolean): string | undefined {
+  const trimmed = uri.trim();
+  if (!trimmed) return "Asset URI cannot be empty.";
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) {
+    return `Disallowed asset URI scheme in "${trimmed}".`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    if (offline) {
+      return `Remote URL "${trimmed}" is blocked in offline mode. Use an "asset:<id>@<version>" URI or a local relative path.`;
+    }
+    return undefined;
+  }
+  if (trimmed.startsWith("asset:")) {
+    if (!/^asset:[a-zA-Z0-9._/-]+@[a-zA-Z0-9._-]+$/.test(trimmed)) {
+      return `Malformed asset URI "${trimmed}". Expected "asset:<id>@<version>".`;
+    }
+    return undefined;
+  }
+  if (trimmed.includes("..") || trimmed.startsWith("/") || trimmed.includes("\\")) {
+    return `Unsafe local asset path "${trimmed}". Path traversal and absolute paths are forbidden.`;
+  }
+  return undefined;
+}
+
+function extractTransform(attrs: Record<string, string>, styles: ResolvedStyles, diagnostics: Diagnostic[], loc: SourceLocation): TransformIR {
+  const posRaw = attrs.position ?? styles["--h6-position"];
+  const rotRaw = attrs.rotation ?? styles["--h6-rotation"];
+  const scaleRaw = attrs.scale ?? styles["--h6-scale"];
+  const visRaw = attrs.visible ?? styles["--h6-visible"];
+
+  const pos = parseVec3(posRaw, [0, 0, 0]);
+  if (!pos.valid) {
+    diagnostics.push({ code: "H6_INVALID_VEC3", severity: "error", message: `Invalid position vector "${posRaw}".`, location: loc });
+  }
+  const rot = parseVec3(rotRaw, [0, 0, 0]);
+  if (!rot.valid) {
+    diagnostics.push({ code: "H6_INVALID_VEC3", severity: "error", message: `Invalid rotation vector "${rotRaw}".`, location: loc });
+  }
+  const scale = parseVec3(scaleRaw, [1, 1, 1]);
+  if (!scale.valid) {
+    diagnostics.push({ code: "H6_INVALID_VEC3", severity: "error", message: `Invalid scale vector "${scaleRaw}".`, location: loc });
+  }
+
+  return {
+    position: pos.value,
+    rotation: rot.value,
+    scale: scale.value,
+    visible: parseBool(visRaw, true)
+  };
+}
+
+export function compileDocument(doc: ParsedDocument, options: CompileOptions = {}): CompileResult {
+  const strict = options.strict ?? true;
+  const offline = options.offline ?? true;
+  const registry = options.registry ?? defaultComponentRegistry;
+  const themes = options.themes ?? defaultThemeRegistry;
+  const diagnostics: Diagnostic[] = [];
+  const usedClasses = new Set<string>();
+
+  if (!options.allowUntrustedScripts) {
+    for (const script of doc.scripts) {
+      const isRuntimeScript = script.src && /(?:^|\/)html6(?:\.min)?\.js$/i.test(script.src);
+      if (!isRuntimeScript) {
+        diagnostics.push({
+          code: "H6_UNTRUSTED_SCRIPT",
+          severity: "warning",
+          message: `Untrusted <script> element ignored by default (${script.src ?? "inline"}). Pass allowUntrustedScripts only for audited local plugins.`,
+          location: script.location
+        });
+      }
+    }
+  }
+
+  if (!doc.film) {
+    diagnostics.push({
+      code: "H6_MISSING_FILM",
+      severity: "error",
+      message: "No <h6-film> root element found in document.",
+      suggestion: 'Wrap scenes inside <h6-film id="film" fps="24" width="1920" height="1080">...</h6-film>.'
+    });
+    return { ok: false, diagnostics, usedClasses: [], compiledCss: "" };
+  }
+
+  // Parse user CSS rules from <style> blocks and explicit options.css
+  const userRules: UserStyleRule[] = [];
+  for (const block of doc.styleBlocks) {
+    userRules.push(...parseCssRules(block.content, options.file, block.location.line - 1));
+  }
+  if (options.css) {
+    userRules.push(...parseCssRules(options.css, options.file, 0));
+  }
+
+  const seenIds = new Set<string>();
+  let autoIdCounter = 1;
+  const claimId = (explicit: string | undefined, prefix: string, loc: SourceLocation): string => {
+    if (!explicit) {
+      return `${prefix}_${autoIdCounter++}`;
+    }
+    if (seenIds.has(explicit)) {
+      diagnostics.push({
+        code: "H6_DUPLICATE_ID",
+        severity: "error",
+        message: `Duplicate element id "${explicit}" within film.`,
+        location: loc
+      });
+    } else {
+      seenIds.add(explicit);
+    }
+    return explicit;
+  };
+
+  const validateElementAttrs = (el: ParsedElementNode): void => {
+    const def = registry.get(el.tag);
+    if (!def) {
+      diagnostics.push({
+        code: "H6_UNKNOWN_COMPONENT",
+        severity: strict ? "error" : "warning",
+        message: `Unknown element <${el.tag}>. Register plugin components with registerComponent().`,
+        location: el.location
+      });
+      return;
+    }
+    for (const [attrName, attrDef] of Object.entries(def.attributes)) {
+      if (attrDef.required && (el.attrs[attrName] === undefined || el.attrs[attrName] === "")) {
+        diagnostics.push({
+          code: "H6_MISSING_ATTR",
+          severity: "error",
+          message: `<${el.tag}> is missing required attribute "${attrName}".`,
+          location: el.location
+        });
+      }
+      if (attrDef.type === "enum" && attrDef.values && el.attrs[attrName] !== undefined) {
+        if (!attrDef.values.includes(el.attrs[attrName]!)) {
+          diagnostics.push({
+            code: "H6_INVALID_ENUM",
+            severity: "error",
+            message: `Invalid value "${el.attrs[attrName]}" for <${el.tag} ${attrName}>. Allowed: ${attrDef.values.join(", ")}.`,
+            location: el.location
+          });
+        }
+      }
+    }
+    if (strict) {
+      for (const attrName of Object.keys(el.attrs)) {
+        if (!(attrName in def.attributes) && !attrName.startsWith("data-")) {
+          diagnostics.push({
+            code: "H6_UNKNOWN_ATTR",
+            severity: "error",
+            message: `Unknown attribute "${attrName}" on <${el.tag}> in strict mode.`,
+            location: el.location,
+            suggestion: `Allowed attributes: ${Object.keys(def.attributes).join(", ")}`
+          });
+        }
+      }
+    }
+  };
+
+  const assetRefsMap = new Map<string, AssetReferenceIR>();
+  const recordAsset = (uri: string, kind: AssetReferenceIR["kind"], ownerId: string, loc: SourceLocation) => {
+    const err = isUnsafeAssetUri(uri, offline);
+    if (err) {
+      diagnostics.push({ code: "H6_UNSAFE_ASSET_URI", severity: "error", message: err, location: loc });
+      return;
+    }
+    const existing = assetRefsMap.get(uri);
+    if (existing) {
+      if (!existing.usedBy.includes(ownerId)) existing.usedBy.push(ownerId);
+    } else {
+      assetRefsMap.set(uri, { uri, kind, usedBy: [ownerId] });
+    }
+  };
+
+  const filmEl = doc.film;
+  validateElementAttrs(filmEl);
+
+  const filmId = claimId(filmEl.attrs.id ?? "film", "film", filmEl.location);
+  const filmClasses = splitClasses(filmEl.attrs.class);
+  filmClasses.forEach((c) => usedClasses.add(c));
+
+  const filmPreCascade = resolveCascade({
+    tag: filmEl.tag,
+    id: filmId,
+    classes: filmClasses,
+    userRules,
+    inlineStyle: parseInlineStyle(filmEl.attrs.style),
+    location: filmEl.location
+  });
+  diagnostics.push(...filmPreCascade.diagnostics);
+
+  const themeId = filmEl.attrs.theme ?? filmPreCascade.styles["--h6-theme"] ?? "semiflat";
+  const themePack = themes.resolve(themeId);
+  if (!themes.get(themeId)) {
+    diagnostics.push({
+      code: "H6_UNKNOWN_THEME",
+      severity: "warning",
+      message: `Theme "${themeId}" is not registered; falling back to "${themePack.id}".`,
+      location: filmEl.location
+    });
+  }
+
+  const filmCascade = resolveCascade({
+    tag: filmEl.tag,
+    id: filmId,
+    classes: filmClasses,
+    theme: themePack.cssVariables,
+    userRules,
+    inlineStyle: parseInlineStyle(filmEl.attrs.style),
+    location: filmEl.location
+  });
+  diagnostics.push(...filmCascade.diagnostics);
+
+  let fps: RationalFps = { num: 24, den: 1 };
+  try {
+    fps = parseRationalFps(filmEl.attrs.fps ?? "24");
+  } catch (e) {
+    diagnostics.push({
+      code: "H6_INVALID_FPS",
+      severity: "error",
+      message: e instanceof Error ? e.message : String(e),
+      location: filmEl.location
+    });
+  }
+
+  const width = Number(filmEl.attrs.width ?? 1920);
+  const height = Number(filmEl.attrs.height ?? 1080);
+  if (!Number.isInteger(width) || width < 16 || !Number.isInteger(height) || height < 16) {
+    diagnostics.push({
+      code: "H6_INVALID_DIMENSIONS",
+      severity: "error",
+      message: `Invalid film dimensions ${width}x${height}. Must be integers >= 16.`,
+      location: filmEl.location
+    });
+  }
+
+  const seed = options.seedOverride ?? (filmEl.attrs.seed !== undefined ? Number(filmEl.attrs.seed) : 42);
+  const quality = (filmEl.attrs.quality ?? filmCascade.styles["--h6-quality"] ?? "auto") as QualityProfile;
+
+  const scenes: SceneNodeIR[] = [];
+  const transitions: TransitionIR[] = [];
+  const pendingTransitions: Array<{ el: ParsedElementNode; afterSceneIndex: number }> = [];
+  let cursorFrame = 0;
+
+  for (const child of filmEl.children) {
+    if (child.tag === "h6-transition") {
+      validateElementAttrs(child);
+      pendingTransitions.push({ el: child, afterSceneIndex: scenes.length - 1 });
+      continue;
+    }
+    if (child.tag !== "h6-scene") {
+      validateElementAttrs(child);
+      continue;
+    }
+
+    validateElementAttrs(child);
+    const sceneId = claimId(child.attrs.id, "scene", child.location);
+    const sceneClasses = splitClasses(child.attrs.class);
+    sceneClasses.forEach((c) => usedClasses.add(c));
+    const sceneCascade = resolveCascade({
+      tag: child.tag,
+      id: sceneId,
+      classes: sceneClasses,
+      theme: themePack.cssVariables,
+      userRules,
+      inlineStyle: parseInlineStyle(child.attrs.style),
+      location: child.location
+    });
+    diagnostics.push(...sceneCascade.diagnostics);
+
+    let durationFrames = 0;
+    try {
+      durationFrames = parseTimeToFrames(child.attrs.duration ?? "0s", fps);
+      if (durationFrames <= 0) {
+        diagnostics.push({
+          code: "H6_INVALID_DURATION",
+          severity: "error",
+          message: `Scene "${sceneId}" must have a positive duration (> 0 frames).`,
+          location: child.location
+        });
+        durationFrames = 1;
+      }
+    } catch (e) {
+      diagnostics.push({
+        code: "H6_INVALID_DURATION",
+        severity: "error",
+        message: e instanceof Error ? e.message : String(e),
+        location: child.location
+      });
+      durationFrames = 1;
+    }
+
+    const startFrame = cursorFrame;
+    const endFrame = startFrame + durationFrames;
+    cursorFrame = endFrame;
+
+    const layers: LayerIR[] = [];
+    const cameras: CameraIR[] = [];
+    const lights: LightIR[] = [];
+    const shots: ShotIR[] = [];
+    const actions: ActionIR[] = [];
+    const dialogues: DialogueIR[] = [];
+    const audio: AudioClipIR[] = [];
+    const effects: EffectIR[] = [];
+    const subtitles: SubtitleIR[] = [];
+
+    const stageIds = new Set<string>();
+    const actorIds = new Set<string>();
+    const cameraIds = new Set<string>();
+
+    const parseStageNode = (node: ParsedElementNode, targetLayer: LayerIR) => {
+      validateElementAttrs(node);
+      const classes = splitClasses(node.attrs.class);
+      classes.forEach((c) => usedClasses.add(c));
+      const itemId = claimId(node.attrs.id, node.tag.replace("h6-", ""), node.location);
+      const cascade = resolveCascade({
+        tag: node.tag,
+        id: itemId,
+        classes,
+        theme: themePack.cssVariables,
+        userRules,
+        inlineStyle: parseInlineStyle(node.attrs.style),
+        location: node.location
+      });
+      diagnostics.push(...cascade.diagnostics);
+      const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
+
+      if (node.tag === "h6-world") {
+        const src = node.attrs.src ?? "";
+        recordAsset(src, "model", itemId, node.location);
+        const worldItem: WorldNodeIR = {
+          kind: "world",
+          id: itemId,
+          src,
+          transform,
+          styles: cascade.styles,
+          location: node.location
+        };
+        targetLayer.items.push(worldItem);
+        stageIds.add(itemId);
+      } else if (node.tag === "h6-prop") {
+        const src = node.attrs.src ?? "";
+        recordAsset(src, "model", itemId, node.location);
+        const propItem: PropNodeIR = {
+          kind: "prop",
+          id: itemId,
+          src,
+          transform,
+          styles: cascade.styles,
+          location: node.location
+        };
+        targetLayer.items.push(propItem);
+        stageIds.add(itemId);
+      } else if (node.tag === "h6-actor") {
+        const src = node.attrs.src ?? "";
+        recordAsset(src, "actor", itemId, node.location);
+        const emotion = node.attrs.emotion ?? cascade.styles["--h6-emotion"];
+        const actorItem: ActorNodeIR = {
+          kind: "actor",
+          id: itemId,
+          src,
+          transform,
+          ...(node.attrs.costume ? { costume: node.attrs.costume } : {}),
+          ...(emotion ? { emotion } : {}),
+          styles: cascade.styles,
+          location: node.location
+        };
+        targetLayer.items.push(actorItem);
+        stageIds.add(itemId);
+        actorIds.add(itemId);
+      } else if (node.tag === "h6-subtitle") {
+        const pos = (node.attrs.position ?? cascade.styles["--h6-subtitle-position"] ?? "bottom") as SubtitleIR["position"];
+        subtitles.push({
+          id: itemId,
+          ...(node.attrs.track ? { track: node.attrs.track } : {}),
+          lang: node.attrs.lang ?? "en",
+          position: pos,
+          styles: cascade.styles,
+          location: node.location
+        });
+      } else if (node.tag === "h6-effect") {
+        const effStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
+        const effEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+        effects.push({
+          id: itemId,
+          type: node.attrs.type ?? "vignette",
+          startFrame: effStart,
+          endFrame: effEnd,
+          intensity: Number(node.attrs.intensity ?? 0.5),
+          params: {},
+          styles: cascade.styles,
+          location: node.location
+        });
+      }
+    };
+
+    const ensureImplicitWorldLayer = (): LayerIR => {
+      let existing = layers.find((l) => l.kind === "world");
+      if (!existing) {
+        existing = { id: `${sceneId}_world_layer`, kind: "world", items: [], styles: {} };
+        layers.push(existing);
+      }
+      return existing;
+    };
+
+    // Pass 1: layers, stage items, cameras, lights, standalone effects/subtitles
+    const timelines: ParsedElementNode[] = [];
+    for (const sc of child.children) {
+      if (sc.tag === "h6-timeline") {
+        validateElementAttrs(sc);
+        timelines.push(sc);
+        continue;
+      }
+      if (sc.tag === "h6-layer") {
+        validateElementAttrs(sc);
+        const layerId = claimId(sc.attrs.id, "layer", sc.location);
+        const layerClasses = splitClasses(sc.attrs.class);
+        layerClasses.forEach((c) => usedClasses.add(c));
+        const layerCascade = resolveCascade({
+          tag: sc.tag,
+          id: layerId,
+          classes: layerClasses,
+          theme: themePack.cssVariables,
+          userRules,
+          inlineStyle: parseInlineStyle(sc.attrs.style),
+          location: sc.location
+        });
+        diagnostics.push(...layerCascade.diagnostics);
+        const layer: LayerIR = {
+          id: layerId,
+          kind: (sc.attrs.kind as LayerKind) ?? "world",
+          items: [],
+          styles: layerCascade.styles,
+          location: sc.location
+        };
+        for (const itemEl of sc.children) {
+          parseStageNode(itemEl, layer);
+        }
+        layers.push(layer);
+        continue;
+      }
+      if (sc.tag === "h6-world" || sc.tag === "h6-prop" || sc.tag === "h6-actor") {
+        parseStageNode(sc, ensureImplicitWorldLayer());
+        continue;
+      }
+      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect") {
+        parseStageNode(sc, ensureImplicitWorldLayer());
+        continue;
+      }
+      if (sc.tag === "h6-camera") {
+        validateElementAttrs(sc);
+        const camId = claimId(sc.attrs.id, "cam", sc.location);
+        const camClasses = splitClasses(sc.attrs.class);
+        camClasses.forEach((c) => usedClasses.add(c));
+        const camCascade = resolveCascade({
+          tag: sc.tag,
+          id: camId,
+          classes: camClasses,
+          theme: themePack.cssVariables,
+          userRules,
+          inlineStyle: parseInlineStyle(sc.attrs.style),
+          location: sc.location
+        });
+        diagnostics.push(...camCascade.diagnostics);
+        const pos = sc.attrs.position ? parseVec3(sc.attrs.position, [0, 1.6, 5]) : undefined;
+        const lookAt = sc.attrs["look-at"] ? parseVec3(sc.attrs["look-at"], [0, 1.2, 0]) : undefined;
+        const focalLengthMm = sc.attrs.lens
+          ? parseMm(sc.attrs.lens, 50)
+          : parseMm(camCascade.styles["--h6-focal-length"], 50);
+        const sensorWidthMm = sc.attrs["sensor-width"]
+          ? parseMm(sc.attrs["sensor-width"], 36)
+          : parseMm(camCascade.styles["--h6-sensor-width"], 36);
+        const framing = (sc.attrs.framing ?? camCascade.styles["--h6-camera-framing"] ?? "medium") as CameraFraming;
+        const motion = (camCascade.styles["--h6-camera-motion"] ?? "static") as CameraMotion;
+
+        cameras.push({
+          id: camId,
+          ...(sc.attrs.target ? { target: sc.attrs.target } : {}),
+          ...(sc.attrs["secondary-target"] ? { secondaryTarget: sc.attrs["secondary-target"] } : {}),
+          ...(pos?.valid ? { position: pos.value } : {}),
+          ...(lookAt?.valid ? { lookAt: lookAt.value } : {}),
+          focalLengthMm,
+          sensorWidthMm,
+          near: Number(sc.attrs.near ?? 0.1),
+          far: Number(sc.attrs.far ?? 500),
+          framing,
+          motion,
+          styles: camCascade.styles,
+          location: sc.location
+        });
+        cameraIds.add(camId);
+        continue;
+      }
+      if (sc.tag === "h6-light") {
+        validateElementAttrs(sc);
+        const lightId = claimId(sc.attrs.id, "light", sc.location);
+        const lightClasses = splitClasses(sc.attrs.class);
+        lightClasses.forEach((c) => usedClasses.add(c));
+        const lightCascade = resolveCascade({
+          tag: sc.tag,
+          id: lightId,
+          classes: lightClasses,
+          theme: themePack.cssVariables,
+          userRules,
+          inlineStyle: parseInlineStyle(sc.attrs.style),
+          location: sc.location
+        });
+        diagnostics.push(...lightCascade.diagnostics);
+        const preset = (sc.attrs.type ?? lightCascade.styles["--h6-light-preset"] ?? themePack.lightingDefaults.preset) as LightPreset;
+        const pos = sc.attrs.position ? parseVec3(sc.attrs.position, [5, 8, 5]) : undefined;
+        lights.push({
+          id: lightId,
+          preset,
+          color: sc.attrs.color ?? lightCascade.styles["--h6-light-color"] ?? themePack.palette.keyLight,
+          intensity: Number(sc.attrs.intensity ?? lightCascade.styles["--h6-light-intensity"] ?? 1.1),
+          ...(pos?.valid ? { position: pos.value } : {}),
+          castShadow: parseBool(sc.attrs.shadow ?? lightCascade.styles["--h6-cast-shadow"], true),
+          shadowSoftness: Number(lightCascade.styles["--h6-shadow-softness"] ?? themePack.lightingDefaults.shadowSoftness),
+          styles: lightCascade.styles,
+          location: sc.location
+        });
+        continue;
+      }
+      validateElementAttrs(sc);
+    }
+
+    // Validate camera target references
+    for (const cam of cameras) {
+      if (cam.target && !stageIds.has(cam.target)) {
+        diagnostics.push({
+          code: "H6_DANGLING_REF",
+          severity: "error",
+          message: `Camera "${cam.id}" targets unknown element "${cam.target}" in scene "${sceneId}".`,
+          ...(cam.location ? { location: cam.location } : {})
+        });
+      }
+      if (cam.secondaryTarget && !stageIds.has(cam.secondaryTarget)) {
+        diagnostics.push({
+          code: "H6_DANGLING_REF",
+          severity: "error",
+          message: `Camera "${cam.id}" secondary-target references unknown element "${cam.secondaryTarget}" in scene "${sceneId}".`,
+          ...(cam.location ? { location: cam.location } : {})
+        });
+      }
+    }
+
+    // Pass 2: timeline entries
+    for (const tl of timelines) {
+      for (const entry of tl.children) {
+        validateElementAttrs(entry);
+        const classes = splitClasses(entry.attrs.class);
+        classes.forEach((c) => usedClasses.add(c));
+        const entryId = claimId(entry.attrs.id, entry.tag.replace("h6-", ""), entry.location);
+        const cascade = resolveCascade({
+          tag: entry.tag,
+          id: entryId,
+          classes,
+          theme: themePack.cssVariables,
+          userRules,
+          inlineStyle: parseInlineStyle(entry.attrs.style),
+          location: entry.location
+        });
+        diagnostics.push(...cascade.diagnostics);
+
+        if (entry.tag === "h6-shot") {
+          const camRef = entry.attrs.camera ?? "";
+          if (!cameraIds.has(camRef)) {
+            diagnostics.push({
+              code: "H6_DANGLING_REF",
+              severity: "error",
+              message: `Shot "${entryId}" references unknown camera "${camRef}" in scene "${sceneId}".`,
+              location: entry.location
+            });
+          }
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location);
+          if (e <= s) {
+            diagnostics.push({
+              code: "H6_INVALID_RANGE",
+              severity: "error",
+              message: `Shot "${entryId}" has invalid half-open range [${s}, ${e}). End must be greater than start.`,
+              location: entry.location
+            });
+          }
+          const camDef = cameras.find((c) => c.id === camRef);
+          const motion = (entry.attrs.motion ?? cascade.styles["--h6-camera-motion"] ?? camDef?.motion ?? "static") as CameraMotion;
+          const framing = cascade.styles["--h6-camera-framing"] as CameraFraming | undefined;
+          const focalLengthMm = cascade.styles["--h6-focal-length"] ? parseMm(cascade.styles["--h6-focal-length"], 50) : undefined;
+          shots.push({
+            id: entryId,
+            camera: camRef,
+            startFrame: s,
+            endFrame: e,
+            motion,
+            ...(framing ? { framing } : {}),
+            ...(focalLengthMm ? { focalLengthMm } : {}),
+            priority: Number(entry.attrs.priority ?? 0),
+            directorOverride: parseBool(entry.attrs["director-override"], false),
+            styles: cascade.styles,
+            location: entry.location
+          });
+        } else if (entry.tag === "h6-action") {
+          const targetRef = entry.attrs.target ?? "";
+          if (!stageIds.has(targetRef)) {
+            diagnostics.push({
+              code: "H6_DANGLING_REF",
+              severity: "error",
+              message: `Action "${entryId}" targets unknown element "${targetRef}" in scene "${sceneId}".`,
+              location: entry.location
+            });
+          }
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location);
+          if (e <= s) {
+            diagnostics.push({
+              code: "H6_INVALID_RANGE",
+              severity: "error",
+              message: `Action "${entryId}" has invalid half-open range [${s}, ${e}).`,
+              location: entry.location
+            });
+          }
+          const moveTo = entry.attrs["move-to"] ? parseVec3(entry.attrs["move-to"], [0, 0, 0]) : undefined;
+          const rotateTo = entry.attrs["rotate-to"] ? parseVec3(entry.attrs["rotate-to"], [0, 0, 0]) : undefined;
+          const emotion = entry.attrs.emotion ?? cascade.styles["--h6-emotion"];
+          actions.push({
+            id: entryId,
+            target: targetRef,
+            clip: entry.attrs.clip ?? "idle",
+            startFrame: s,
+            endFrame: e,
+            speed: Number(entry.attrs.speed ?? cascade.styles["--h6-anim-speed"] ?? 1),
+            loop: (entry.attrs.loop as LoopMode) ?? "repeat",
+            blendInFrames: parseSafeFrames(entry.attrs["blend-in"] ?? "0s", fps, diagnostics, entry.location),
+            blendOutFrames: parseSafeFrames(entry.attrs["blend-out"] ?? "0s", fps, diagnostics, entry.location),
+            additive: parseBool(entry.attrs.additive, false),
+            priority: Number(entry.attrs.priority ?? 0),
+            ...(emotion ? { emotion } : {}),
+            ...(moveTo?.valid ? { moveTo: moveTo.value } : {}),
+            ...(rotateTo?.valid ? { rotateTo: rotateTo.value } : {}),
+            interpolation: (entry.attrs.easing as InterpolationMode) ?? "cubic",
+            styles: cascade.styles,
+            location: entry.location
+          });
+        } else if (entry.tag === "h6-dialogue") {
+          const actorRef = entry.attrs.actor ?? "";
+          if (!actorIds.has(actorRef)) {
+            diagnostics.push({
+              code: "H6_DANGLING_REF",
+              severity: "error",
+              message: `Dialogue "${entryId}" references unknown actor "${actorRef}" in scene "${sceneId}".`,
+              location: entry.location
+            });
+          }
+          const src = entry.attrs.src ?? "";
+          recordAsset(src, "audio", entryId, entry.location);
+          if (entry.attrs.visemes) {
+            recordAsset(entry.attrs.visemes, "visemes", entryId, entry.location);
+          }
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const defaultDurFrames = Math.max(parseTimeToFrames("3s", fps), Math.min(durationFrames - s, parseTimeToFrames("4s", fps)));
+          const e = entry.attrs.end
+            ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location)
+            : entry.attrs.duration
+              ? s + parseSafeFrames(entry.attrs.duration, fps, diagnostics, entry.location)
+              : Math.min(durationFrames, s + defaultDurFrames);
+
+          dialogues.push({
+            id: entryId,
+            actor: actorRef,
+            startFrame: s,
+            endFrame: Math.max(s + 1, e),
+            src,
+            text: sanitizeOverlayText(entry.text),
+            lang: entry.attrs.lang ?? "en",
+            ...(entry.attrs.visemes ? { visemesSrc: entry.attrs.visemes } : {}),
+            gainDb: Number(entry.attrs.gain ?? 0),
+            styles: cascade.styles,
+            location: entry.location
+          });
+        } else if (entry.tag === "h6-music" || entry.tag === "h6-sound") {
+          const src = entry.attrs.src ?? "";
+          recordAsset(src, "audio", entryId, entry.location);
+          const bus: AudioBus = entry.tag === "h6-music" ? "music" : ((entry.attrs.bus as AudioBus) ?? "effects");
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const e = entry.attrs.end ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location) : durationFrames;
+          audio.push({
+            id: entryId,
+            bus,
+            src,
+            startFrame: s,
+            endFrame: Math.max(s + 1, e),
+            gainDb: Number(entry.attrs.gain ?? (bus === "music" ? -8 : -3)),
+            fadeInFrames: parseSafeFrames(entry.attrs["fade-in"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location),
+            fadeOutFrames: parseSafeFrames(entry.attrs["fade-out"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location),
+            loop: parseBool(entry.attrs.loop, false),
+            pan: Math.max(-1, Math.min(1, Number(entry.attrs.pan ?? 0))),
+            styles: cascade.styles,
+            location: entry.location
+          });
+        } else if (entry.tag === "h6-effect") {
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const e = entry.attrs.end ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location) : durationFrames;
+          effects.push({
+            id: entryId,
+            type: entry.attrs.type ?? "vignette",
+            startFrame: s,
+            endFrame: Math.max(s + 1, e),
+            intensity: Number(entry.attrs.intensity ?? 0.5),
+            params: {},
+            styles: cascade.styles,
+            location: entry.location
+          });
+        }
+      }
+    }
+
+    scenes.push({
+      id: sceneId,
+      startFrame,
+      endFrame,
+      durationFrames,
+      layers,
+      cameras,
+      lights,
+      timeline: { shots, actions, dialogues, audio },
+      effects,
+      subtitles,
+      styles: sceneCascade.styles,
+      location: child.location
+    });
+  }
+
+  // Resolve transitions between adjacent scenes
+  for (const pt of pendingTransitions) {
+    const tId = claimId(pt.el.attrs.id, "transition", pt.el.location);
+    const fromScene = pt.el.attrs.from ?? scenes[pt.afterSceneIndex]?.id;
+    const toScene = pt.el.attrs.to ?? scenes[pt.afterSceneIndex + 1]?.id;
+    if (!fromScene || !toScene) {
+      diagnostics.push({
+        code: "H6_ORPHAN_TRANSITION",
+        severity: "error",
+        message: `Transition "${tId}" must appear between two <h6-scene> elements or specify valid from/to scene IDs.`,
+        location: pt.el.location
+      });
+      continue;
+    }
+    const dur = parseSafeFrames(pt.el.attrs.duration ?? "0.5s", fps, diagnostics, pt.el.location);
+    transitions.push({
+      id: tId,
+      fromScene,
+      toScene,
+      type: (pt.el.attrs.type as TransitionType) ?? "crossfade",
+      durationFrames: dur,
+      styles: {},
+      location: pt.el.location
+    });
+  }
+
+  if (scenes.length === 0) {
+    diagnostics.push({
+      code: "H6_NO_SCENES",
+      severity: "error",
+      message: `Film "${filmId}" contains no <h6-scene> elements.`,
+      location: filmEl.location
+    });
+  }
+
+  const compiledCss = compileUtilitiesCss({ usedClasses, minify: true });
+  const hasErrors = diagnostics.some((d) => d.severity === "error");
+  if (hasErrors) {
+    return {
+      ok: false,
+      diagnostics,
+      usedClasses: Array.from(usedClasses).sort(),
+      compiledCss
+    };
+  }
+
+  const ir: SceneIR = {
+    irVersion: "0.1.0",
+    film: {
+      id: filmId,
+      fps,
+      width,
+      height,
+      seed,
+      theme: themePack.id,
+      quality,
+      totalFrames: cursorFrame,
+      styles: filmCascade.styles,
+      location: filmEl.location
+    },
+    scenes,
+    transitions,
+    assets: Array.from(assetRefsMap.values()).sort((a, b) => a.uri.localeCompare(b.uri)),
+    metadata: {
+      compilerVersion: COMPILER_VERSION
+    }
+  };
+  ir.metadata.irHash = computeIRHash(ir);
+
+  const schemaCheck = validateSceneIR(ir);
+  if (!schemaCheck.valid) {
+    diagnostics.push(...schemaCheck.diagnostics);
+    return {
+      ok: false,
+      diagnostics,
+      usedClasses: Array.from(usedClasses).sort(),
+      compiledCss
+    };
+  }
+
+  return {
+    ok: true,
+    ir,
+    diagnostics,
+    usedClasses: Array.from(usedClasses).sort(),
+    compiledCss
+  };
+}
+
+function parseSafeFrames(raw: string, fps: RationalFps, diagnostics: Diagnostic[], loc: SourceLocation): number {
+  try {
+    return parseTimeToFrames(raw, fps);
+  } catch (e) {
+    diagnostics.push({
+      code: "H6_INVALID_TIME",
+      severity: "error",
+      message: e instanceof Error ? e.message : String(e),
+      location: loc
+    });
+    return 0;
+  }
+}
+
+export function compileHtml6(input: string | Element, options: CompileOptions = {}): CompileResult {
+  const doc = typeof input === "string" ? parseHtml6Document(input, options.file) : parseDomElement(input);
+  return compileDocument(doc, options);
+}
+
+export function validateHtml6(input: string | Element, options: CompileOptions = {}): { ok: boolean; diagnostics: Diagnostic[] } {
+  const result = compileHtml6(input, options);
+  return { ok: result.ok, diagnostics: result.diagnostics };
+}
