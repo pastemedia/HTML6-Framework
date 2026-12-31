@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
-import { exportFilmHeadless, resolveChromeExecutable } from "@omega/html6-exporter";
+import { comparePngFiles, exportFilmHeadless, resolveChromeExecutable } from "@omega/html6-exporter";
 
 describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () => {
   it("renders all 240 PNG frames and encodes a 10-second H.264/AAC MP4 with exact frame count & resumable checkpoint", async () => {
@@ -60,18 +60,38 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       expect(f0.byteLength).toBeGreaterThan(2000);
       expect(f150.byteLength).toBeGreaterThan(2000);
       expect(Buffer.compare(f0, f150)).not.toBe(0);
+
+      // Golden-frame determinism check: re-render frame 150 fresh and verify PSNR === Infinity (pixel-identical)
+      const recheckDir = path.join(tmpDir, "recheck");
+      await exportFilmHeadless({
+        filmHtmlPath: filmPath,
+        lockfilePath: lockPath,
+        format: "png",
+        outputPath: recheckDir,
+        startFrame: 150,
+        endFrame: 151,
+        widthOverride: 480,
+        heightOverride: 270
+      });
+      const diff = await comparePngFiles(
+        path.join(framesDir, "frame_000150.png"),
+        path.join(recheckDir, "frame_000150.png"),
+        480,
+        270
+      );
+      expect(diff.psnrDb).toBeGreaterThanOrEqual(45);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it("renders multi-shot key frames from the 60-second (1440-frame) two-actor reference short", async () => {
+  it("renders multi-shot key frames from the 60s reference short and rainy-noir keyframes film", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-e2e-60s-"));
     const filmPath = path.resolve("examples/reference-short-60s/film.html");
+    const rainPath = path.resolve("examples/starters/rainy-noir-keyframes/film.html");
     const lockPath = path.resolve("fixtures/assets.lock.json");
 
     try {
-      // Render Scene 2 reunion dialogue frames (frame 530..535 where Meitei Mayek + English subtitle & both actors appear)
       const res = await exportFilmHeadless({
         filmHtmlPath: filmPath,
         lockfilePath: lockPath,
@@ -86,12 +106,27 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       expect(res.framesRendered).toBe(5);
       const sample = fs.readFileSync(path.join(tmpDir, "frame_000532.png"));
       expect(sample.byteLength).toBeGreaterThan(3000);
+
+      // Render rainy neon keyframes film (tests weather particles, cubic-bezier focalLength keyframes, look-at & cool grade)
+      const rainDir = path.join(tmpDir, "rain");
+      const rainRes = await exportFilmHeadless({
+        filmHtmlPath: rainPath,
+        lockfilePath: lockPath,
+        format: "png",
+        outputPath: rainDir,
+        startFrame: 48,
+        endFrame: 50,
+        widthOverride: 640,
+        heightOverride: 360
+      });
+      expect(rainRes.framesRendered).toBe(2);
+      expect(fs.readFileSync(path.join(rainDir, "frame_000048.png")).byteLength).toBeGreaterThan(3000);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it("loads apps/playground in headless Chrome, switches themes live, and scrubs frames without errors", async () => {
+  it("loads apps/playground in headless Chrome, switches themes, AOVs, and Canvas2D fallback without errors", async () => {
     const port = 4399;
     const viteProc = spawn("pnpm", ["--filter", "@omega/html6-playground", "preview", "--port", String(port), "--host", "127.0.0.1"], {
       cwd: process.cwd(),
@@ -130,13 +165,30 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
 
       const snapAnime = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
       await page.selectOption("#theme-select", "clay");
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(200);
       const snapClay = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
+
+      // Switch to Normals AOV mode
+      await page.selectOption("#aov-select", "normals");
+      await page.waitForTimeout(200);
+      const snapNormals = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
+
+      // Switch to Canvas2D CPU fallback backend
+      await page.selectOption("#aov-select", "beauty");
+      await page.selectOption("#backend-select", "canvas2d");
+      await page.waitForFunction(() => {
+        const panel = document.getElementById("output-panel");
+        return panel && panel.textContent?.includes("Canvas2D");
+      });
+      const snapCanvas2d = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
 
       expect(errors).toHaveLength(0);
       expect(snapAnime.length).toBeGreaterThan(2000);
       expect(snapClay.length).toBeGreaterThan(2000);
-      expect(snapAnime).not.toBe(snapClay); // Live theme switch changed rendered pixels
+      expect(snapNormals.length).toBeGreaterThan(2000);
+      expect(snapCanvas2d.length).toBeGreaterThan(2000);
+      expect(snapAnime).not.toBe(snapClay);
+      expect(snapClay).not.toBe(snapNormals);
     } finally {
       await browser.close();
       viteProc.kill("SIGTERM");

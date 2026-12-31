@@ -1,12 +1,24 @@
 export * from "./plugins.js";
 export * from "./film.js";
 
-// Re-export key registries & utilities for ergonomic single-package usage
+// Re-export key registries, compilers, simulation, and utilities for ergonomic single-package usage
 export { registerComponent, listComponents, generateAICatalogue, registerCustomElements } from "@omega/html6-components";
 export { registerTheme, listThemes, resolveTheme, getTheme } from "@omega/html6-themes";
 export { compileUtilitiesCss, BUILTIN_UTILITIES } from "@omega/html6-utilities";
-export { computeIRHash, frameToSeconds, parseRationalFps, parseTimeToFrames, validateSceneIR, type AssetLockfile, type SceneIR } from "@omega/html6-ir";
-export { evaluateFrame, computeFrameStateHash } from "@omega/html6-timeline";
+export { desugarShorthandHtml6, isShorthandHtml6 } from "@omega/html6-compiler";
+export {
+  computeIRHash,
+  frameToSeconds,
+  migrateIR,
+  parseRationalFps,
+  parseTimeToFrames,
+  validateSceneIR,
+  type AssetLockfile,
+  type SceneIR
+} from "@omega/html6-ir";
+export { evaluateFrame, computeFrameStateHash, bakePhysicsTrack, sampleBakedPhysics } from "@omega/html6-timeline";
 export { solveCameraPose, validateShotContinuity } from "@omega/html6-camera";
-export { AssetResolver, MemoryAssetBackend, BrowserRelativeAssetBackend } from "@omega/html6-assets";
-export { createThreeWebGL2Adapter } from "@omega/html6-renderer-three";
+export { extractSubtitleCues, exportSRT, exportWebVTT, solveActorLookAt, validateLipSyncLanguage } from "@omega/html6-actors";
+export { computeSpatialAudioParams, measureLoudness } from "@omega/html6-audio";
+export { AssetResolver, MemoryAssetBackend, BrowserRelativeAssetBackend, auditAssetLockfile } from "@omega/html6-assets";
+export { createThreeWebGL2Adapter, createCanvas2DSoftwareAdapter } from "@omega/html6-renderer-three";

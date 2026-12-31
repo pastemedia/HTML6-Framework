@@ -2,7 +2,9 @@ import type { QualityProfile, SceneIR } from "@omega/html6-ir";
 import type { EvaluatedFrameState } from "@omega/html6-timeline";
 import type { AssetResolver } from "@omega/html6-assets";
 import type { ThemePack } from "@omega/html6-themes";
-import type { AovKind } from "@omega/html6-compositor";
+import type { AovKind, CompositionGuideMode } from "@omega/html6-compositor";
+
+export type AovRenderMode = "beauty" | AovKind;
 
 export interface RendererCapabilities {
   backend: "webgl2" | "webgpu" | "canvas2d" | "software";
@@ -35,8 +37,8 @@ export interface FrameCaptureResult {
 
 /**
  * Renderer-neutral adapter contract (Spec §3).
- * Implementations (Three.js WebGL2, future WebGPU or CPU backends) negotiate capabilities
- * and NEVER expose engine-specific scene-graph objects in public signatures.
+ * Implementations (Three.js WebGL2, Canvas2D CPU software fallback, future WebGPU)
+ * negotiate capabilities and NEVER expose engine-specific scene-graph objects publicly.
  */
 export interface RendererAdapter {
   readonly id: string;
@@ -44,6 +46,8 @@ export interface RendererAdapter {
   init(options: RendererInitOptions): Promise<void>;
   loadScene(ir: SceneIR, signal?: AbortSignal): Promise<void>;
   setTheme(theme: ThemePack): void;
+  setAovMode?(mode: AovRenderMode): void;
+  setGuides?(mode: CompositionGuideMode): void;
   resize(width: number, height: number): void;
   renderFrame(state: EvaluatedFrameState, ir: SceneIR): Promise<void>;
   captureFrame(format?: "rgba" | "png-data-url"): Promise<FrameCaptureResult>;

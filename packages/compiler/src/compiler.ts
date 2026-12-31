@@ -11,15 +11,19 @@ import {
   type CameraFraming,
   type CameraIR,
   type CameraMotion,
+  type ColorGradePreset,
   type Diagnostic,
   type DialogueIR,
   type EffectIR,
+  type KeyframeIR,
+  type KeyframeProperty,
   type LayerIR,
   type LayerKind,
   type LightIR,
   type LightPreset,
   type LoopMode,
   type InterpolationMode,
+  type MatteNodeIR,
   type PropNodeIR,
   type QualityProfile,
   type RationalFps,
@@ -33,6 +37,7 @@ import {
   type TransitionIR,
   type TransitionType,
   type Vec3,
+  type WeatherType,
   type WorldNodeIR
 } from "@omega/html6-ir";
 import { defaultComponentRegistry, type ComponentRegistry } from "@omega/html6-components";
@@ -44,12 +49,14 @@ import {
 import { defaultThemeRegistry, type ThemeRegistry } from "@omega/html6-themes";
 import { parseCssRules, parseInlineStyle } from "./css-parser.js";
 import { parseDomElement, parseHtml6Document, type ParsedDocument, type ParsedElementNode } from "./parser.js";
+import { desugarShorthandHtml6 } from "./shorthand.js";
 
 export interface CompileOptions {
   file?: string;
   css?: string;
   strict?: boolean;
   offline?: boolean;
+  shorthand?: boolean;
   allowUntrustedScripts?: boolean;
   seedOverride?: number;
   registry?: ComponentRegistry;
@@ -405,6 +412,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const lights: LightIR[] = [];
     const shots: ShotIR[] = [];
     const actions: ActionIR[] = [];
+    const keyframes: KeyframeIR[] = [];
     const dialogues: DialogueIR[] = [];
     const audio: AudioClipIR[] = [];
     const effects: EffectIR[] = [];
@@ -413,6 +421,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const stageIds = new Set<string>();
     const actorIds = new Set<string>();
     const cameraIds = new Set<string>();
+    const lightIds = new Set<string>();
 
     const parseStageNode = (node: ParsedElementNode, targetLayer: LayerIR) => {
       validateElementAttrs(node);
@@ -457,6 +466,22 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         };
         targetLayer.items.push(propItem);
         stageIds.add(itemId);
+      } else if (node.tag === "h6-matte") {
+        const src = node.attrs.src ?? "";
+        recordAsset(src, "matte", itemId, node.location);
+        const matteItem: MatteNodeIR = {
+          kind: "matte",
+          id: itemId,
+          src,
+          depth: Number(node.attrs.depth ?? 25),
+          parallax: Number(node.attrs.parallax ?? 0.3),
+          width: Number(node.attrs.width ?? 36),
+          height: Number(node.attrs.height ?? 20),
+          styles: cascade.styles,
+          location: node.location
+        };
+        targetLayer.items.push(matteItem);
+        stageIds.add(itemId);
       } else if (node.tag === "h6-actor") {
         const src = node.attrs.src ?? "";
         recordAsset(src, "actor", itemId, node.location);
@@ -468,6 +493,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           transform,
           ...(node.attrs.costume ? { costume: node.attrs.costume } : {}),
           ...(emotion ? { emotion } : {}),
+          ...(node.attrs["look-at"] ? { lookAtTarget: node.attrs["look-at"] } : {}),
           styles: cascade.styles,
           location: node.location
         };
@@ -545,7 +571,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         layers.push(layer);
         continue;
       }
-      if (sc.tag === "h6-world" || sc.tag === "h6-prop" || sc.tag === "h6-actor") {
+      if (sc.tag === "h6-world" || sc.tag === "h6-prop" || sc.tag === "h6-actor" || sc.tag === "h6-matte") {
         parseStageNode(sc, ensureImplicitWorldLayer());
         continue;
       }
@@ -625,6 +651,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           styles: lightCascade.styles,
           location: sc.location
         });
+        lightIds.add(lightId);
         continue;
       }
       validateElementAttrs(sc);
@@ -741,10 +768,72 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             additive: parseBool(entry.attrs.additive, false),
             priority: Number(entry.attrs.priority ?? 0),
             ...(emotion ? { emotion } : {}),
+            ...(entry.attrs["look-at"] ? { lookAtTarget: entry.attrs["look-at"] } : {}),
             ...(moveTo?.valid ? { moveTo: moveTo.value } : {}),
             ...(rotateTo?.valid ? { rotateTo: rotateTo.value } : {}),
             interpolation: (entry.attrs.easing as InterpolationMode) ?? "cubic",
             styles: cascade.styles,
+            location: entry.location
+          });
+        } else if (entry.tag === "h6-keyframe") {
+          const targetRef = entry.attrs.target ?? "";
+          if (!stageIds.has(targetRef) && !cameraIds.has(targetRef) && !lightIds.has(targetRef)) {
+            diagnostics.push({
+              code: "H6_DANGLING_REF",
+              severity: "error",
+              message: `Keyframe "${entryId}" targets unknown element "${targetRef}" in scene "${sceneId}".`,
+              location: entry.location
+            });
+          }
+          const prop = (entry.attrs.property ?? "position") as KeyframeProperty;
+          const kfFrame = parseSafeFrames(entry.attrs.at ?? "0s", fps, diagnostics, entry.location);
+          const isVecProp = prop === "position" || prop === "rotation" || prop === "scale";
+          let kfValue: number | Vec3;
+          if (isVecProp) {
+            const parsedVec = parseVec3(entry.attrs.value, [0, 0, 0]);
+            if (!parsedVec.valid) {
+              diagnostics.push({
+                code: "H6_INVALID_VEC3",
+                severity: "error",
+                message: `Keyframe "${entryId}" property "${prop}" expects vec3 value, got "${entry.attrs.value}".`,
+                location: entry.location
+              });
+            }
+            kfValue = parsedVec.value;
+          } else {
+            const num = Number(entry.attrs.value);
+            if (!Number.isFinite(num)) {
+              diagnostics.push({
+                code: "H6_INVALID_NUMBER",
+                severity: "error",
+                message: `Keyframe "${entryId}" property "${prop}" expects numeric value, got "${entry.attrs.value}".`,
+                location: entry.location
+              });
+            }
+            kfValue = Number.isFinite(num) ? num : 0;
+          }
+          let bezier: readonly [number, number, number, number] | undefined;
+          if (entry.attrs.bezier) {
+            const bParts = entry.attrs.bezier.trim().split(/[\s,]+/).map(Number);
+            if (bParts.length === 4 && bParts.every(Number.isFinite)) {
+              bezier = [bParts[0]!, bParts[1]!, bParts[2]!, bParts[3]!];
+            } else {
+              diagnostics.push({
+                code: "H6_INVALID_BEZIER",
+                severity: "error",
+                message: `Keyframe "${entryId}" bezier expects 4 numbers "x1 y1 x2 y2", got "${entry.attrs.bezier}".`,
+                location: entry.location
+              });
+            }
+          }
+          keyframes.push({
+            id: entryId,
+            target: targetRef,
+            property: prop,
+            frame: kfFrame,
+            value: kfValue,
+            interpolation: (entry.attrs.easing as InterpolationMode) ?? "cubic",
+            ...(bezier ? { bezier } : {}),
             location: entry.location
           });
         } else if (entry.tag === "h6-dialogue") {
@@ -780,6 +869,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             lang: entry.attrs.lang ?? "en",
             ...(entry.attrs.visemes ? { visemesSrc: entry.attrs.visemes } : {}),
             gainDb: Number(entry.attrs.gain ?? 0),
+            ...(parseBool(entry.attrs.spatial, false) ? { spatial: true } : {}),
             styles: cascade.styles,
             location: entry.location
           });
@@ -800,6 +890,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             fadeOutFrames: parseSafeFrames(entry.attrs["fade-out"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location),
             loop: parseBool(entry.attrs.loop, false),
             pan: Math.max(-1, Math.min(1, Number(entry.attrs.pan ?? 0))),
+            ...(parseBool(entry.attrs.spatial, false) ? { spatial: true } : {}),
+            ...(entry.attrs.source ? { sourceObjectId: entry.attrs.source } : {}),
             styles: cascade.styles,
             location: entry.location
           });
@@ -820,6 +912,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       }
     }
 
+    const weather = (child.attrs.weather ?? sceneCascade.styles["--h6-weather"] ?? filmCascade.styles["--h6-weather"]) as WeatherType | undefined;
+    const colorGrade = (child.attrs.grade ?? sceneCascade.styles["--h6-color-grade"] ?? filmCascade.styles["--h6-color-grade"]) as ColorGradePreset | undefined;
+
     scenes.push({
       id: sceneId,
       startFrame,
@@ -828,9 +923,17 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       layers,
       cameras,
       lights,
-      timeline: { shots, actions, dialogues, audio },
+      timeline: {
+        shots,
+        actions,
+        dialogues,
+        audio,
+        ...(keyframes.length > 0 ? { keyframes } : {})
+      },
       effects,
       subtitles,
+      ...(weather && weather !== "clear" ? { weather } : {}),
+      ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),
       styles: sceneCascade.styles,
       location: child.location
     });
@@ -940,7 +1043,9 @@ function parseSafeFrames(raw: string, fps: RationalFps, diagnostics: Diagnostic[
 }
 
 export function compileHtml6(input: string | Element, options: CompileOptions = {}): CompileResult {
-  const doc = typeof input === "string" ? parseHtml6Document(input, options.file) : parseDomElement(input);
+  const source =
+    typeof input === "string" && options.shorthand ? desugarShorthandHtml6(input) : input;
+  const doc = typeof source === "string" ? parseHtml6Document(source, options.file) : parseDomElement(source);
   return compileDocument(doc, options);
 }
 

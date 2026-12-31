@@ -51,8 +51,9 @@ pnpm html6 render my-film/film.html --format mp4 --output my-film.mp4</code></pr
         <div id="components-table"></div>
       </section>
       <section id="utilities">
-        <h2>CSS Utility Reference</h2>
-        <p>Precedence: <code>defaults &lt; theme &lt; component preset &lt; utility (stylesheet order) &lt; user stylesheet &lt; timeline</code>.</p>
+        <h2>CSS Utility Reference (<span id="util-count"></span> classes)</h2>
+        <p>Precedence: <code>defaults &lt; theme &lt; component preset &lt; utility (stylesheet order) &lt; user stylesheet &lt; timeline</code>. Supports both unprefixed (<code>.lens-50</code>) and Bootstrap-safe prefixed (<code>.h6-lens-50</code>) classes.</p>
+        <input id="util-search" type="search" placeholder="Filter utilities by class, family, or CSS variable (e.g. lens, weather, grade)..." style="width:100%;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;margin-bottom:12px;">
         <div id="utilities-table"></div>
       </section>
       <section id="themes">

@@ -77,12 +77,15 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "h6-subtitle",
       "h6-world",
       "h6-prop",
+      "h6-matte",
       "h6-actor"
     ],
     attributes: {
       ...COMMON_ATTRS,
       id: { type: "id", required: true, description: "Unique scene ID." },
-      duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms)." }
+      duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms)." },
+      weather: { type: "enum", values: ["clear", "rain", "snow", "dust"], description: "Deterministic scene weather particle effect." },
+      grade: { type: "enum", values: ["none", "warm", "cool", "sepia", "noir", "vibrant"], description: "Post color-grading look preset." }
     }
   },
   {
@@ -90,7 +93,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "structure",
     description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-world", "h6-prop", "h6-actor", "h6-effect", "h6-subtitle"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-subtitle"],
     attributes: {
       ...COMMON_ATTRS,
       kind: {
@@ -99,6 +102,21 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
         values: ["sky", "matte", "world", "effects", "overlay"],
         description: "Logical render layer kind."
       }
+    }
+  },
+  {
+    tag: "h6-matte",
+    category: "stage",
+    description: "2.5D layered matte background painting or image plane with configurable depth and parallax.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Matte image asset URI or local relative path." },
+      depth: { type: "number", default: 25, description: "Distance behind origin along -Z in metres." },
+      parallax: { type: "number", default: 0.3, description: "Parallax scroll factor [0..1]." },
+      width: { type: "number", default: 36, description: "Plane width in metres." },
+      height: { type: "number", default: 20, description: "Plane height in metres." }
     }
   },
   {
@@ -128,7 +146,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-actor",
     category: "stage",
-    description: "Rigged character actor with skeletal clips and facial morph channels.",
+    description: "Rigged character actor with skeletal clips, look-at aiming, and facial morph channels.",
     allowedParents: ["h6-layer", "h6-scene"],
     allowedChildren: [],
     attributes: {
@@ -137,7 +155,8 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       id: { type: "id", required: true, description: "Unique actor ID." },
       src: { type: "asset-uri", required: true, description: "Actor GLB asset URI or relative path." },
       costume: { type: "string", description: "Optional costume variant name." },
-      emotion: { type: "string", description: "Initial facial emotion preset." }
+      emotion: { type: "string", description: "Initial facial emotion preset." },
+      "look-at": { type: "idref", description: "Optional target actor/prop ID for automatic head look-at." }
     }
   },
   {
@@ -174,7 +193,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       ...COMMON_ATTRS,
       type: {
         type: "enum",
-        values: ["golden-hour", "studio", "moonlight", "noir", "overcast", "directional", "point", "spot", "ambient"],
+        values: ["dawn", "noon", "golden-hour", "dusk", "studio", "moonlight", "neon", "noir", "overcast", "directional", "point", "spot", "ambient"],
         description: "Light preset or emitter type."
       },
       color: { type: "string", description: "Hex color (e.g. #ffd7a8)." },
@@ -186,11 +205,32 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-timeline",
     category: "timeline",
-    description: "Deterministic container for scene shots, actions, dialogue, and audio tracks.",
+    description: "Deterministic container for scene shots, actions, keyframes, dialogue, and audio tracks.",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-shot", "h6-action", "h6-dialogue", "h6-music", "h6-sound", "h6-effect"],
+    allowedChildren: ["h6-shot", "h6-action", "h6-keyframe", "h6-dialogue", "h6-music", "h6-sound", "h6-effect"],
     attributes: {
       ...COMMON_ATTRS
+    }
+  },
+  {
+    tag: "h6-keyframe",
+    category: "timeline",
+    description: "Explicit property keyframe for transform, opacity, focal length, or light intensity with step/linear/cubic/bezier interpolation.",
+    allowedParents: ["h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      target: { type: "idref", required: true, description: "Target object, camera, or light ID." },
+      property: {
+        type: "enum",
+        required: true,
+        values: ["position", "rotation", "scale", "opacity", "focalLength", "lightIntensity"],
+        description: "Animated property name."
+      },
+      at: { type: "duration", required: true, description: "Keyframe timestamp (e.g. 2.5s, 60f)." },
+      value: { type: "string", required: true, description: "Scalar or vec3 value (e.g. '1 0 -2' or '85')." },
+      easing: { type: "enum", values: ["step", "linear", "cubic"], default: "cubic", description: "Interpolation mode to next keyframe." },
+      bezier: { type: "string", description: "Optional cubic-bezier control points 'x1 y1 x2 y2'." }
     }
   },
   {
@@ -216,7 +256,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-action",
     category: "timeline",
-    description: "Skeletal clip, transform, or facial emotion evaluation span on an actor or prop.",
+    description: "Skeletal clip, transform, look-at, or facial emotion evaluation span on an actor or prop.",
     allowedParents: ["h6-timeline"],
     allowedChildren: [],
     attributes: {
@@ -232,6 +272,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       additive: { type: "boolean", default: false, description: "Apply as additive layer." },
       priority: { type: "integer", default: 0, description: "Explicit track priority." },
       emotion: { type: "string", description: "Facial emotion preset during action." },
+      "look-at": { type: "idref", description: "Optional target actor/prop ID for head aim during action." },
       "move-to": { type: "vec3", description: "Optional destination position in metres." },
       "rotate-to": { type: "vec3", description: "Optional destination Euler rotation in degrees." },
       easing: { type: "enum", values: ["step", "linear", "cubic"], default: "cubic", description: "Interpolation mode." }
@@ -240,7 +281,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-dialogue",
     category: "audio",
-    description: "Actor spoken dialogue with audio stem, optional viseme timing file, and subtitle text.",
+    description: "Actor spoken dialogue with audio stem, optional viseme timing file, spatial panning, and subtitle text.",
     allowsTextContent: true,
     allowedParents: ["h6-timeline"],
     allowedChildren: [],
@@ -253,7 +294,8 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       src: { type: "asset-uri", required: true, description: "Audio asset URI or path." },
       lang: { type: "string", default: "en", description: "BCP-47 language tag (e.g. en, mni, bn, hi)." },
       visemes: { type: "asset-uri", description: "Optional explicit phoneme/viseme timing asset URI." },
-      gain: { type: "number", default: 0, description: "Gain in dB." }
+      gain: { type: "number", default: 0, description: "Gain in dB." },
+      spatial: { type: "boolean", default: false, description: "Compute 3D stereo pan and attenuation from actor & camera positions." }
     }
   },
   {
@@ -276,7 +318,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-sound",
     category: "audio",
-    description: "Sound effects or ambience audio track.",
+    description: "Sound effects or ambience audio track with optional 3D spatial positioning.",
     allowedParents: ["h6-timeline"],
     allowedChildren: [],
     attributes: {
@@ -287,6 +329,8 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       bus: { type: "enum", values: ["effects", "ambience"], default: "effects", description: "Audio mixer bus." },
       gain: { type: "number", default: -3, description: "Gain in dB." },
       pan: { type: "number", default: 0, description: "Stereo pan (-1 left to +1 right)." },
+      spatial: { type: "boolean", default: false, description: "Enable 3D spatial audio attenuation." },
+      source: { type: "idref", description: "Optional stage object ID acting as 3D sound emitter." },
       "fade-in": { type: "duration", default: "0s", description: "Fade-in duration." },
       "fade-out": { type: "duration", default: "0s", description: "Fade-out duration." },
       loop: { type: "boolean", default: false, description: "Loop audio." }

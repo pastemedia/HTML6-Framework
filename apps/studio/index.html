@@ -40,6 +40,12 @@
         <option value="clay">Theme: Clay</option>
         <option value="pbr">Theme: PBR</option>
       </select>
+      <select id="studio-aov">
+        <option value="beauty">AOV: Beauty</option>
+        <option value="depth">AOV: Depth</option>
+        <option value="normals">AOV: Normals</option>
+        <option value="objectId">AOV: Object ID</option>
+      </select>
       <button id="btn-queue">Queue Render Job</button>
     </div>
   </header>
@@ -62,8 +68,10 @@
       </div>
       <div class="panel-title" style="margin-top:8px;">AI Director &amp; Script Editor</div>
       <textarea id="studio-source" spellcheck="false"></textarea>
-      <div style="display:flex;gap:6px;">
-        <button id="btn-validate">AI Validate &amp; Continuity</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button id="btn-validate">AI Validate</button>
+        <button id="btn-repair">Auto-Repair</button>
+        <button id="btn-screenplay">From Screenplay</button>
         <button id="btn-reload">Apply Source</button>
       </div>
       <pre id="ai-log" style="margin:0;background:#0a0e16;padding:8px;border-radius:6px;font-size:11px;max-height:110px;overflow:auto;">Ready.</pre>

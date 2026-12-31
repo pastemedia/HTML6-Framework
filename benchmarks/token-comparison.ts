@@ -5,6 +5,7 @@ const enc = encodingForModel("gpt-4o");
 interface TaskComparison {
   name: string;
   html6: string;
+  html6Shorthand: string;
   threejs: string;
   aframe: string;
 }
@@ -28,6 +29,22 @@ const TASKS: TaskComparison[] = [
     <h6-layer kind="overlay"><h6-subtitle class="subtitle-bottom"></h6-subtitle></h6-layer>
   </h6-scene>
 </h6-film>`,
+    html6Shorthand: `<film id="arrival" fps="24" width="1920" height="1080" class="theme-anime">
+  <scene id="s1" duration="10s">
+    <layer kind="world">
+      <world src="asset:village@1" />
+      <actor id="hero" src="asset:hero@1" position="0 0 2" />
+    </layer>
+    <light class="light-golden-hour shadow-soft" />
+    <camera id="cam" target="hero" class="lens-50 shot-medium" />
+    <timeline>
+      <action target="hero" clip="walk" start="0s" end="4s" move-to="0 0 0" />
+      <shot camera="cam" start="0s" end="10s" class="move-dolly-in" />
+      <dialogue actor="hero" start="5s" end="8s" src="asset:line01@1">I am home.</dialogue>
+    </timeline>
+    <layer kind="overlay"><subtitle class="subtitle-bottom" /></layer>
+  </scene>
+</film>`,
     threejs: `import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const width = 1920, height = 1080, fps = 24, totalFrames = 240;
@@ -108,7 +125,6 @@ export function renderFrame(frame) {
   <a-entity sound="src: #line01; autoplay: false"></a-entity>
 </a-scene>
 <script>
-  // Additional custom JS still required for frame-exact seeking, toon material swap, and timed subtitles
   const sub = document.getElementById('subtitle');
   function seekFrame(n) { const t = n / 24; sub.textContent = t >= 5 && t < 8 ? 'I am home.' : ''; }
 </script>`
@@ -119,8 +135,8 @@ export function renderFrame(frame) {
   <h6-scene id="s1" duration="12s">
     <h6-layer kind="world">
       <h6-world src="asset:village@1"></h6-world>
-      <h6-actor id="a" src="asset:hero@1" position="-0.8 0 0" rotation="0 75 0"></h6-actor>
-      <h6-actor id="b" src="asset:companion@1" position="0.8 0 0" rotation="0 -75 0"></h6-actor>
+      <h6-actor id="a" src="asset:hero@1" position="-0.8 0 0" rotation="0 75 0" look-at="b"></h6-actor>
+      <h6-actor id="b" src="asset:companion@1" position="0.8 0 0" rotation="0 -75 0" look-at="a"></h6-actor>
     </h6-layer>
     <h6-light class="light-studio"></h6-light>
     <h6-camera id="c1" target="b" secondary-target="a" class="lens-50 shot-ots"></h6-camera>
@@ -134,6 +150,25 @@ export function renderFrame(frame) {
     <h6-layer kind="overlay"><h6-subtitle class="subtitle-cinema"></h6-subtitle></h6-layer>
   </h6-scene>
 </h6-film>`,
+    html6Shorthand: `<film id="dialogue" fps="24" width="1920" height="1080" class="theme-semiflat">
+  <scene id="s1" duration="12s">
+    <layer kind="world">
+      <world src="asset:village@1" />
+      <actor id="a" src="asset:hero@1" position="-0.8 0 0" rotation="0 75 0" look-at="b" />
+      <actor id="b" src="asset:companion@1" position="0.8 0 0" rotation="0 -75 0" look-at="a" />
+    </layer>
+    <light class="light-studio" />
+    <camera id="c1" target="b" secondary-target="a" class="lens-50 shot-ots" />
+    <camera id="c2" target="a" class="lens-85 shot-closeup" />
+    <timeline>
+      <shot camera="c1" start="0s" end="6s" class="move-static" />
+      <shot camera="c2" start="6s" end="12s" class="move-dolly-in" />
+      <dialogue actor="b" start="1s" end="5s" src="asset:line02@1">Welcome back.</dialogue>
+      <dialogue actor="a" start="6.5s" end="11s" src="asset:line03@1">Good to see you.</dialogue>
+    </timeline>
+    <layer kind="overlay"><subtitle class="subtitle-cinema" /></layer>
+  </scene>
+</film>`,
     threejs: `import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 const width = 1920, height = 1080, fps = 24;
@@ -195,6 +230,7 @@ export function renderFrame(frame) {
 ];
 
 let totalH6 = 0;
+let totalShort = 0;
 let totalThree = 0;
 let totalAframe = 0;
 
@@ -203,22 +239,21 @@ console.log("===================================================================
 
 for (const task of TASKS) {
   const h6 = enc.encode(task.html6).length;
+  const sh = enc.encode(task.html6Shorthand).length;
   const th = enc.encode(task.threejs).length;
   const af = enc.encode(task.aframe).length;
   totalH6 += h6;
+  totalShort += sh;
   totalThree += th;
   totalAframe += af;
-  const redVsThree = (((th - h6) / th) * 100).toFixed(1);
-  const redVsAframe = (((af - h6) / af) * 100).toFixed(1);
   console.log(`\n${task.name}`);
-  console.log(`  HTML6:    ${h6} tokens`);
-  console.log(`  Three.js: ${th} tokens (${redVsThree}% reduction with HTML6)`);
-  console.log(`  A-Frame:  ${af} tokens (${redVsAframe}% reduction with HTML6)`);
+  console.log(`  HTML6 (standard h6-*): ${h6} tokens (${(((th - h6) / th) * 100).toFixed(1)}% vs Three.js)`);
+  console.log(`  HTML6 (shorthand):     ${sh} tokens (${(((th - sh) / th) * 100).toFixed(1)}% vs Three.js)`);
+  console.log(`  Three.js:              ${th} tokens`);
+  console.log(`  A-Frame:               ${af} tokens`);
 }
 
-const overallVsThree = (((totalThree - totalH6) / totalThree) * 100).toFixed(1);
-const overallVsAframe = (((totalAframe - totalH6) / totalAframe) * 100).toFixed(1);
 console.log("\nOverall Measured Totals:");
-console.log(`  HTML6:    ${totalH6} tokens`);
-console.log(`  Three.js: ${totalThree} tokens -> ${overallVsThree}% measured reduction (Spec target: 60%)`);
-console.log(`  A-Frame:  ${totalAframe} tokens -> ${overallVsAframe}% measured reduction`);
+console.log(`  HTML6 (standard):  ${totalH6} tokens -> ${(((totalThree - totalH6) / totalThree) * 100).toFixed(1)}% reduction vs Three.js`);
+console.log(`  HTML6 (shorthand): ${totalShort} tokens -> ${(((totalThree - totalShort) / totalThree) * 100).toFixed(1)}% reduction vs Three.js (Spec target: 60%)`);
+console.log(`  A-Frame:           ${totalAframe} tokens`);

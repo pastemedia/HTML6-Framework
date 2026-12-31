@@ -156,6 +156,18 @@ export class FilmInstance {
     this.renderer?.setTheme(theme);
   }
 
+  setAovMode(mode: "beauty" | "depth" | "normals" | "objectId" | "motion" | "alpha"): void {
+    this.renderer?.setAovMode?.(mode);
+  }
+
+  setGuides(mode: "none" | "thirds" | "safe"): void {
+    this.renderer?.setGuides?.(mode);
+  }
+
+  capabilities() {
+    return this.renderer?.capabilities();
+  }
+
   evaluate(frame: number): EvaluatedFrameState {
     return evaluateFrame(this.ir, frame);
   }

@@ -1,5 +1,6 @@
 import { framesToAudioSamples, type AudioBus, type SceneIR } from "@omega/html6-ir";
 import { decodeWav, encodeWavPCM16, MASTER_SAMPLE_RATE, resamplePCM, type AudioBufferPCM } from "./wav.js";
+import { applyHighPassFilter, measureLoudness, type LoudnessMetrics } from "./dsp.js";
 
 export interface AudioBusGains {
   dialogue: number; // dB
@@ -12,6 +13,7 @@ export interface OfflineMixOptions {
   sampleRate?: number;
   busGains?: Partial<AudioBusGains>;
   duckMusicUnderDialogueDb?: number;
+  dialogueHighPassHz?: number;
   loadAudioBytes: (uri: string) => Promise<Uint8Array | undefined>;
 }
 
@@ -20,6 +22,7 @@ export interface OfflineMixResult {
   wavBytes: Uint8Array;
   durationSeconds: number;
   peakAmplitude: number;
+  loudness: LoudnessMetrics;
   missingAssets: string[];
 }
 
@@ -109,8 +112,11 @@ export async function mixFilmAudioOffline(ir: SceneIR, options: OfflineMixOption
 
   for (const scene of ir.scenes) {
     for (const dlg of scene.timeline.dialogues) {
-      const pcm = await loadDecoded(dlg.src);
+      let pcm = await loadDecoded(dlg.src);
       if (!pcm) continue;
+      if (options.dialogueHighPassHz && options.dialogueHighPassHz > 0) {
+        pcm = applyHighPassFilter(pcm, options.dialogueHighPassHz);
+      }
       const s = framesToAudioSamples(scene.startFrame + dlg.startFrame, ir.film.fps, sampleRate);
       const e = framesToAudioSamples(scene.startFrame + dlg.endFrame, ir.film.fps, sampleRate);
       const fadeSamples = Math.round(0.02 * sampleRate);
@@ -161,7 +167,6 @@ export async function mixFilmAudioOffline(ir: SceneIR, options: OfflineMixOption
       buses.effects.right[i]! * gFx +
       buses.ambience.right[i]! * gAmb;
 
-    // Gentle tanh soft limiter preventing digital clipping
     const l = Math.abs(rawL) > 0.9 ? Math.tanh(rawL) : rawL;
     const r = Math.abs(rawR) > 0.9 ? Math.tanh(rawR) : rawR;
     masterL[i] = l;
@@ -182,6 +187,7 @@ export async function mixFilmAudioOffline(ir: SceneIR, options: OfflineMixOption
     wavBytes: encodeWavPCM16(pcm),
     durationSeconds: totalSamples / sampleRate,
     peakAmplitude,
+    loudness: measureLoudness(pcm),
     missingAssets
   };
 }

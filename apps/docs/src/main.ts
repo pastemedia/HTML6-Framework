@@ -21,17 +21,35 @@ if (compContainer) {
   compContainer.innerHTML = `<table><thead><tr><th>Element</th><th>Category</th><th>Required</th><th>Behaviour</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-// Render Utilities Table
+// Render Utilities Table with live search filter
 const utilContainer = document.getElementById("utilities-table");
-if (utilContainer) {
-  const rows = BUILTIN_UTILITIES.map((u) => {
+const utilCount = document.getElementById("util-count");
+const utilSearch = document.getElementById("util-search") as HTMLInputElement | null;
+if (utilCount) utilCount.textContent = String(BUILTIN_UTILITIES.length);
+
+const renderUtilities = (query = "") => {
+  if (!utilContainer) return;
+  const q = query.trim().toLowerCase();
+  const filtered = BUILTIN_UTILITIES.filter((u) => {
+    if (!q) return true;
+    const decls = Object.entries(u.declarations).map(([k, v]) => `${k}: ${v}`).join("; ");
+    return (
+      u.className.toLowerCase().includes(q) ||
+      u.family.toLowerCase().includes(q) ||
+      u.description.toLowerCase().includes(q) ||
+      decls.toLowerCase().includes(q)
+    );
+  });
+  const rows = filtered.map((u) => {
     const decls = Object.entries(u.declarations)
       .map(([k, v]) => `${k}: ${v}`)
       .join("; ");
     return `<tr><td><code>.${esc(u.className)}</code></td><td>${esc(u.family)}</td><td><code>${esc(decls)}</code></td><td>${esc(u.description)}</td></tr>`;
   }).join("");
   utilContainer.innerHTML = `<table><thead><tr><th>Class</th><th>Family</th><th>Declarations</th><th>Description</th></tr></thead><tbody>${rows}</tbody></table>`;
-}
+};
+renderUtilities();
+utilSearch?.addEventListener("input", () => renderUtilities(utilSearch.value));
 
 // Render Themes Grid
 const themesGrid = document.getElementById("themes-grid");

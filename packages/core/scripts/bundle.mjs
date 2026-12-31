@@ -8,12 +8,14 @@ const pkgRoot = path.resolve(__dirname, "..");
 const distDir = path.join(pkgRoot, "dist");
 fs.mkdirSync(distDir, { recursive: true });
 
-// 1. Emit minified html6.min.css directly from built utilities package
+// 1. Emit minified html6.min.css and Bootstrap-safe html6-prefixed.min.css
 const { compileUtilitiesCss } = await import("../../utilities/dist/index.js");
 const fullCss = compileUtilitiesCss({ minify: false });
 const minCss = compileUtilitiesCss({ minify: true });
+const prefixedCss = compileUtilitiesCss({ prefix: "h6-", minify: true });
 fs.writeFileSync(path.join(distDir, "html6.css"), fullCss);
 fs.writeFileSync(path.join(distDir, "html6.min.css"), minCss);
+fs.writeFileSync(path.join(distDir, "html6-prefixed.min.css"), prefixedCss);
 
 // 2. Build core-only browser bundle (excludes Three.js renderer for ≤ 150KB gzip budget check)
 await esbuild.build({

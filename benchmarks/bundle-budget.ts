@@ -12,6 +12,7 @@ interface BudgetCheck {
 // CSS <= 50 KB, core <= 150 KB, basic runtime <= 500 KB, standard <= 1.5-3 MB
 const CHECKS: BudgetCheck[] = [
   { label: "CSS utilities (html6.min.css)", file: "packages/core/dist/html6.min.css", maxGzipKB: 50 },
+  { label: "Bootstrap-safe prefixed CSS (html6-prefixed.min.css)", file: "packages/core/dist/html6-prefixed.min.css", maxGzipKB: 50 },
   { label: "Core SDK without Three.js (html6-core.min.js)", file: "packages/core/dist/html6-core.min.js", maxGzipKB: 150 },
   { label: "Standard full browser runtime (html6.min.js)", file: "packages/core/dist/html6.min.js", maxGzipKB: 1500 }
 ];

@@ -4,8 +4,44 @@ export function clamp01(t: number): number {
   return t <= 0 ? 0 : t >= 1 ? 1 : t;
 }
 
-export function easeValue(t: number, mode: InterpolationMode): number {
+/**
+ * Evaluates a standard CSS cubic-bezier(x1, y1, x2, y2) curve via Newton-Raphson / bisection.
+ */
+export function evaluateCubicBezier(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  x: number
+): number {
+  const clamped = clamp01(x);
+  if (clamped === 0 || clamped === 1) return clamped;
+
+  const sampleX = (u: number) => ((1 - 3 * x2 + 3 * x1) * u + (3 * x2 - 6 * x1)) * u * u + 3 * x1 * u;
+  const sampleY = (u: number) => ((1 - 3 * y2 + 3 * y1) * u + (3 * y2 - 6 * y1)) * u * u + 3 * y1 * u;
+
+  let lo = 0;
+  let hi = 1;
+  let u = clamped;
+  for (let i = 0; i < 12; i++) {
+    const sx = sampleX(u);
+    if (Math.abs(sx - clamped) < 1e-5) break;
+    if (sx < clamped) lo = u;
+    else hi = u;
+    u = (lo + hi) * 0.5;
+  }
+  return sampleY(u);
+}
+
+export function easeValue(
+  t: number,
+  mode: InterpolationMode,
+  bezier?: readonly [number, number, number, number]
+): number {
   const x = clamp01(t);
+  if (bezier) {
+    return evaluateCubicBezier(bezier[0], bezier[1], bezier[2], bezier[3], x);
+  }
   if (mode === "step") return x < 1 ? 0 : 1;
   if (mode === "linear") return x;
   // Smooth cubic Hermite (ease-in-out)

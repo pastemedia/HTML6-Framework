@@ -4,15 +4,20 @@ import {
   isFrameInRange,
   sha256String,
   type ActionIR,
+  type ColorGradePreset,
   type DialogueIR,
   type EffectIR,
+  type KeyframeIR,
+  type KeyframeProperty,
   type SceneIR,
   type SceneNodeIR,
   type ShotIR,
   type TransformIR,
-  type TransitionIR
+  type TransitionIR,
+  type Vec3,
+  type WeatherType
 } from "@omega/html6-ir";
-import { computeBlendWeight, easeValue, lerpVec3 } from "./interpolation.js";
+import { computeBlendWeight, easeValue, lerp, lerpVec3 } from "./interpolation.js";
 
 export interface ActiveActionState {
   actionId: string;
@@ -29,7 +34,9 @@ export interface EvaluatedObjectState {
   kind: "world" | "prop" | "actor" | "matte";
   src: string;
   transform: TransformIR;
+  opacity: number;
   emotion: string;
+  lookAtTarget?: string;
   actions: ActiveActionState[];
   morphWeights: Record<string, number>;
 }
@@ -64,9 +71,13 @@ export interface EvaluatedFrameState {
   activeShot?: ActiveShotState;
   activeTransition?: ActiveTransitionState;
   objects: Record<string, EvaluatedObjectState>;
+  cameraOverrides: Record<string, { focalLengthMm?: number }>;
+  lightOverrides: Record<string, { intensity?: number }>;
   activeDialogues: DialogueIR[];
   activeSubtitles: ActiveSubtitleState[];
   activeEffects: EffectIR[];
+  weather: WeatherType;
+  colorGrade: ColorGradePreset;
   seed: number;
 }
 
@@ -83,6 +94,36 @@ function getEmotionMorphs(emotion: string): Record<string, number> {
     default:
       return {};
   }
+}
+
+function sampleKeyframeTrack(
+  keyframes: readonly KeyframeIR[],
+  target: string,
+  property: KeyframeProperty,
+  localFrame: number
+): number | Vec3 | undefined {
+  const track = keyframes
+    .filter((k) => k.target === target && k.property === property)
+    .sort((a, b) => a.frame - b.frame);
+  if (track.length === 0) return undefined;
+  if (localFrame <= track[0]!.frame) return track[0]!.value;
+  const last = track[track.length - 1]!;
+  if (localFrame >= last.frame) return last.value;
+
+  for (let i = 0; i < track.length - 1; i++) {
+    const k0 = track[i]!;
+    const k1 = track[i + 1]!;
+    if (localFrame >= k0.frame && localFrame < k1.frame) {
+      const span = Math.max(1, k1.frame - k0.frame);
+      const t = (localFrame - k0.frame) / span;
+      const eased = easeValue(t, k0.interpolation, k0.bezier);
+      if (Array.isArray(k0.value) && Array.isArray(k1.value)) {
+        return lerpVec3(k0.value as Vec3, k1.value as Vec3, eased);
+      }
+      return lerp(Number(k0.value), Number(k1.value), eased);
+    }
+  }
+  return last.value;
 }
 
 export function findSceneForFrame(ir: SceneIR, frame: number): SceneNodeIR {
@@ -106,6 +147,7 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
   const scene = findSceneForFrame(ir, frame);
   const sceneLocalFrame = frame - scene.startFrame;
   const sceneLocalSeconds = frameToSeconds(sceneLocalFrame, fps);
+  const keyframes = scene.timeline.keyframes ?? [];
 
   // Active shot resolved by explicit priority DESC, then later declaration wins
   const activeShots = scene.timeline.shots.filter((s) =>
@@ -165,7 +207,10 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
 
       let currentPos = baseTransform.position;
       let currentRot = baseTransform.rotation;
+      let currentScale = baseTransform.scale;
+      let opacity = Number(item.styles["--h6-opacity"] ?? 1);
       let emotion = item.kind === "actor" ? item.emotion ?? "neutral" : "neutral";
+      let lookAtTarget = item.kind === "actor" ? item.lookAtTarget : undefined;
 
       // Sort all actions for this target by startFrame then priority so past move-to actions persist deterministically
       const targetActions: ActionIR[] = scene.timeline.actions
@@ -175,7 +220,6 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
       const activeActions: ActiveActionState[] = [];
       for (const act of targetActions) {
         if (sceneLocalFrame >= act.endFrame) {
-          // Completed motion persists deterministically
           if (act.moveTo) currentPos = act.moveTo;
           if (act.rotateTo) currentRot = act.rotateTo;
           continue;
@@ -192,6 +236,9 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
           }
           if (act.emotion) {
             emotion = act.emotion;
+          }
+          if (act.lookAtTarget) {
+            lookAtTarget = act.lookAtTarget;
           }
           const weight = computeBlendWeight(
             sceneLocalFrame,
@@ -212,7 +259,18 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
         }
       }
 
-      // Resolve non-additive clip priorities cleanly
+      // Explicit timeline keyframes override defaults/actions (Spec §5 highest precedence)
+      if (keyframes.length > 0) {
+        const kfPos = sampleKeyframeTrack(keyframes, item.id, "position", sceneLocalFrame);
+        if (Array.isArray(kfPos)) currentPos = kfPos as Vec3;
+        const kfRot = sampleKeyframeTrack(keyframes, item.id, "rotation", sceneLocalFrame);
+        if (Array.isArray(kfRot)) currentRot = kfRot as Vec3;
+        const kfScale = sampleKeyframeTrack(keyframes, item.id, "scale", sceneLocalFrame);
+        if (Array.isArray(kfScale)) currentScale = kfScale as Vec3;
+        const kfOp = sampleKeyframeTrack(keyframes, item.id, "opacity", sceneLocalFrame);
+        if (typeof kfOp === "number") opacity = Math.max(0, Math.min(1, kfOp));
+      }
+
       activeActions.sort((a, b) => a.priority - b.priority);
 
       objects[item.id] = {
@@ -222,13 +280,33 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
         transform: {
           position: currentPos,
           rotation: currentRot,
-          scale: baseTransform.scale,
+          scale: currentScale,
           visible: baseTransform.visible
         },
+        opacity,
         emotion,
+        ...(lookAtTarget ? { lookAtTarget } : {}),
         actions: activeActions,
         morphWeights: getEmotionMorphs(emotion)
       };
+    }
+  }
+
+  // Camera & light keyframe overrides
+  const cameraOverrides: Record<string, { focalLengthMm?: number }> = {};
+  const lightOverrides: Record<string, { intensity?: number }> = {};
+  if (keyframes.length > 0) {
+    for (const cam of scene.cameras) {
+      const fl = sampleKeyframeTrack(keyframes, cam.id, "focalLength", sceneLocalFrame);
+      if (typeof fl === "number" && fl > 0) {
+        cameraOverrides[cam.id] = { focalLengthMm: fl };
+      }
+    }
+    for (const light of scene.lights) {
+      const inten = sampleKeyframeTrack(keyframes, light.id, "lightIntensity", sceneLocalFrame);
+      if (typeof inten === "number" && inten >= 0) {
+        lightOverrides[light.id] = { intensity: inten };
+      }
     }
   }
 
@@ -237,7 +315,6 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     isFrameInRange(sceneLocalFrame, d.startFrame, d.endFrame)
   );
 
-  // Add subtle deterministic jaw open fallback when speaking (overridden by explicit visemes in renderer/actors)
   for (const dlg of activeDialogues) {
     const actorState = objects[dlg.actor];
     if (actorState) {
@@ -274,9 +351,13 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     ...(activeShot ? { activeShot } : {}),
     ...(activeTransition ? { activeTransition } : {}),
     objects,
+    cameraOverrides,
+    lightOverrides,
     activeDialogues,
     activeSubtitles,
     activeEffects,
+    weather: scene.weather ?? "clear",
+    colorGrade: scene.colorGrade ?? "none",
     seed: ir.film.seed
   };
 }

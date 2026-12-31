@@ -5,7 +5,7 @@ import {
   type AssetLockfile,
   type FilmInstance
 } from "@omega/html6";
-import { Html6AIToolbox } from "@omega/html6-ai-sdk";
+import { Html6AIToolbox, repairSceneHtml, screenplayToHtml6 } from "@omega/html6-ai-sdk";
 
 const JOURNAL_KEY = "html6_studio_recovery_journal_v1";
 
@@ -205,6 +205,28 @@ themeEl.addEventListener("change", () => {
   if (!film) return;
   film.setTheme(themeEl.value);
   void film.seekFrame(film.frame);
+});
+
+const aovEl = document.getElementById("studio-aov") as HTMLSelectElement | null;
+aovEl?.addEventListener("change", () => {
+  if (!film) return;
+  film.setAovMode(aovEl.value as "beauty" | "depth" | "normals" | "objectId");
+  void film.seekFrame(film.frame);
+});
+
+document.getElementById("btn-repair")?.addEventListener("click", () => {
+  const repaired = repairSceneHtml(sourceEl.value);
+  history.commit(repaired.repairedHtml);
+  aiLogEl.textContent = `Auto-repair (${repaired.ok ? "OK" : "needs review"}): ${repaired.fixesApplied.join("; ") || "No changes needed."}`;
+  void loadFromSource(repaired.repairedHtml);
+});
+
+document.getElementById("btn-screenplay")?.addEventListener("click", () => {
+  const sample = `TITLE: Studio Quick Scene\nTHEME: ${themeEl.value}\n\nEXT. VILLAGE - GOLDEN HOUR\n[ACTION: hero walk 4s]\nHERO (happy): Generated directly from screenplay in HTML6 Studio!\nCOMPANION (happy): Deterministic shots and look-at ready.`;
+  const res = screenplayToHtml6(sample);
+  history.commit(res.html);
+  aiLogEl.textContent = `Compiled screenplay -> ${res.scenes.length} scene(s), ok=${res.ok}`;
+  void loadFromSource(res.html);
 });
 
 document.getElementById("tl-play")?.addEventListener("click", () => film?.play());

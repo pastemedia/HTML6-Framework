@@ -2,7 +2,11 @@ import type { ComponentDefinition } from "@omega/html6-components";
 import { registerComponent } from "@omega/html6-components";
 import type { ThemePack } from "@omega/html6-themes";
 import { registerTheme } from "@omega/html6-themes";
-import { createThreeWebGL2Adapter, type RendererAdapter } from "@omega/html6-renderer-three";
+import {
+  createCanvas2DSoftwareAdapter,
+  createThreeWebGL2Adapter,
+  type RendererAdapter
+} from "@omega/html6-renderer-three";
 
 export type PluginPermission = "components" | "themes" | "renderer" | "effects";
 
@@ -19,7 +23,9 @@ export interface Html6Plugin {
 const rendererFactories = new Map<string, () => RendererAdapter>([
   ["three-webgl2", createThreeWebGL2Adapter],
   ["auto", createThreeWebGL2Adapter],
-  ["webgl2", createThreeWebGL2Adapter]
+  ["webgl2", createThreeWebGL2Adapter],
+  ["canvas2d", createCanvas2DSoftwareAdapter],
+  ["software", createCanvas2DSoftwareAdapter]
 ]);
 
 const registeredPlugins = new Map<string, Html6Plugin>();

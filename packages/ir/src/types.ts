@@ -48,15 +48,21 @@ export type CameraMotion =
   | "rack-focus"
   | "handheld";
 export type LightPreset =
+  | "dawn"
+  | "noon"
   | "golden-hour"
+  | "dusk"
   | "studio"
   | "moonlight"
+  | "neon"
   | "noir"
   | "overcast"
   | "directional"
   | "point"
   | "spot"
   | "ambient";
+export type WeatherType = "clear" | "rain" | "snow" | "dust";
+export type ColorGradePreset = "none" | "warm" | "cool" | "sepia" | "noir" | "vibrant";
 export type TransitionType = "cut" | "fade" | "crossfade" | "dip-to-black";
 export type AudioBus = "dialogue" | "music" | "effects" | "ambience";
 export type InterpolationMode = "step" | "linear" | "cubic";
@@ -104,6 +110,7 @@ export interface ActorNodeIR {
   transform: TransformIR;
   costume?: string;
   emotion?: string;
+  lookAtTarget?: string;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -113,6 +120,9 @@ export interface MatteNodeIR {
   id: string;
   src: string;
   depth: number;
+  parallax?: number;
+  width?: number;
+  height?: number;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -182,10 +192,30 @@ export interface ActionIR {
   additive: boolean;
   priority: number;
   emotion?: string;
+  lookAtTarget?: string;
   moveTo?: Vec3;
   rotateTo?: Vec3;
   interpolation: InterpolationMode;
   styles: ResolvedStyles;
+  location?: SourceLocation;
+}
+
+export type KeyframeProperty =
+  | "position"
+  | "rotation"
+  | "scale"
+  | "opacity"
+  | "focalLength"
+  | "lightIntensity";
+
+export interface KeyframeIR {
+  id: string;
+  target: string;
+  property: KeyframeProperty;
+  frame: number;
+  value: number | Vec3;
+  interpolation: InterpolationMode;
+  bezier?: readonly [number, number, number, number];
   location?: SourceLocation;
 }
 
@@ -199,6 +229,7 @@ export interface DialogueIR {
   lang: string;
   visemesSrc?: string;
   gainDb: number;
+  spatial?: boolean;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -214,6 +245,8 @@ export interface AudioClipIR {
   fadeOutFrames: number;
   loop: boolean;
   pan: number; // -1..1
+  spatial?: boolean;
+  sourceObjectId?: string;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -253,6 +286,7 @@ export interface SceneTimelineIR {
   actions: ActionIR[];
   dialogues: DialogueIR[];
   audio: AudioClipIR[];
+  keyframes?: KeyframeIR[];
 }
 
 export interface SceneNodeIR {
@@ -266,6 +300,8 @@ export interface SceneNodeIR {
   timeline: SceneTimelineIR;
   effects: EffectIR[];
   subtitles: SubtitleIR[];
+  weather?: WeatherType;
+  colorGrade?: ColorGradePreset;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }

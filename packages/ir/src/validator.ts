@@ -63,6 +63,8 @@ const sceneIRSchema = {
           timeline: { type: "object" },
           effects: { type: "array" },
           subtitles: { type: "array" },
+          weather: { enum: ["clear", "rain", "snow", "dust"] },
+          colorGrade: { enum: ["none", "warm", "cool", "sepia", "noir", "vibrant"] },
           styles: { type: "object" },
           location: { type: "object" }
         }

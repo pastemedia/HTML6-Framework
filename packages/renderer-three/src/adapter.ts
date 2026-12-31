@@ -1,19 +1,26 @@
 import * as THREE from "three";
 import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import type { AABB, LightIR, SceneIR, SceneNodeIR, Vec3 } from "@omega/html6-ir";
-import type { EvaluatedFrameState } from "@omega/html6-timeline";
+import type { AABB, LightIR, SceneIR, SceneNodeIR, Vec3, WeatherType } from "@omega/html6-ir";
+import { createSeededRng, type EvaluatedFrameState } from "@omega/html6-timeline";
 import { solveCameraPose } from "@omega/html6-camera";
-import { evaluateVisemeMorphs, parseVisemeTrack, type VisemeTrack } from "@omega/html6-actors";
+import {
+  evaluateVisemeMorphs,
+  parseVisemeTrack,
+  solveActorLookAt,
+  type VisemeTrack
+} from "@omega/html6-actors";
 import {
   buildRenderGraphPlan,
   drawOverlaysToCanvas2D,
+  type CompositionGuideMode,
   type RenderGraphPlan
 } from "@omega/html6-compositor";
 import type { ThemePack } from "@omega/html6-themes";
 import type { AssetResolver } from "@omega/html6-assets";
 import { applyThemeToObject } from "./materials.js";
 import type {
+  AovRenderMode,
   FrameCaptureResult,
   RendererAdapter,
   RendererCapabilities,
@@ -27,11 +34,56 @@ interface LoadedGltfAsset {
 
 interface InstantiatedSceneObject {
   id: string;
+  numericId: number;
   root: THREE.Object3D;
+  headNode?: THREE.Object3D;
   mixer?: THREE.AnimationMixer;
   clips: Map<string, THREE.AnimationClip>;
   morphMeshes: THREE.Mesh[];
   bounds: AABB;
+}
+
+const WEATHER_PARTICLE_COUNT = 700;
+
+function createSkyDome(theme: ThemePack): THREE.Mesh {
+  const geo = new THREE.SphereGeometry(180, 24, 16);
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: {
+      uTopColor: { value: new THREE.Color(theme.palette.skyTop) },
+      uBottomColor: { value: new THREE.Color(theme.palette.skyBottom) }
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTopColor;
+      uniform vec3 uBottomColor;
+      varying vec3 vWorldPos;
+      void main() {
+        float h = clamp(normalize(vWorldPos).y * 1.4 + 0.15, 0.0, 1.0);
+        vec3 col = mix(uBottomColor, uTopColor, pow(h, 0.72));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = "__h6_sky_dome";
+  mesh.renderOrder = -100;
+  return mesh;
+}
+
+function objectIdColor(numericId: number): THREE.Color {
+  const r = ((numericId * 67) % 210 + 40) / 255;
+  const g = ((numericId * 131) % 210 + 40) / 255;
+  const b = ((numericId * 197) % 210 + 40) / 255;
+  return new THREE.Color(r, g, b);
 }
 
 export class ThreeWebGL2Adapter implements RendererAdapter {
@@ -43,6 +95,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private glCanvas: HTMLCanvasElement | undefined;
   private scene: THREE.Scene | undefined;
   private camera: THREE.PerspectiveCamera | undefined;
+  private skyDome: THREE.Mesh | undefined;
+  private weatherPoints: THREE.Points | undefined;
+  private weatherSeeds: Float32Array | undefined;
   private theme?: ThemePack;
   private assetResolver?: AssetResolver;
   private graphPlan?: RenderGraphPlan;
@@ -50,7 +105,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private width = 1280;
   private height = 720;
   private currentFrame = 0;
-  private currentSceneId = "";
+  private aovMode: AovRenderMode = "beauty";
+  private guideMode: CompositionGuideMode = "none";
 
   private readonly gltfLoader = new GLTFLoader();
   private readonly loadedAssets = new Map<string, LoadedGltfAsset>();
@@ -58,6 +114,11 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private readonly sceneObjects = new Map<string, Map<string, InstantiatedSceneObject>>();
   private readonly sceneGroups = new Map<string, THREE.Group>();
   private readonly sceneLights = new Map<string, THREE.Group>();
+  private readonly lightRefs = new Map<string, THREE.Light>();
+
+  private readonly depthMat = new THREE.MeshDepthMaterial();
+  private readonly normalMat = new THREE.MeshNormalMaterial();
+  private readonly alphaMat = new THREE.MeshBasicMaterial({ color: "#ffffff" });
 
   private contextLostHandler?: (e: Event) => void;
 
@@ -71,7 +132,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       supportsFloatTextures: true,
       supportsShadows: true,
       supportsInstancing: true,
-      supportedAovs: ["depth", "normals", "alpha"],
+      supportedAovs: ["depth", "normals", "objectId", "alpha"],
       estimatedVramMB: 512
     };
   }
@@ -126,6 +187,19 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(40, options.width / options.height, 0.1, 500);
+
+    // Gradient sky dome
+    this.skyDome = createSkyDome(options.theme);
+    this.scene.add(this.skyDome);
+
+    // Deterministic weather particle pool
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(WEATHER_PARTICLE_COUNT * 3), 3));
+    const wMat = new THREE.PointsMaterial({ color: "#e2f1ff", size: 0.08, transparent: true, opacity: 0.78 });
+    this.weatherPoints = new THREE.Points(wGeo, wMat);
+    this.weatherPoints.visible = false;
+    this.scene.add(this.weatherPoints);
+
     this.applySceneAtmosphere(options.theme);
   }
 
@@ -134,6 +208,75 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.scene.background = new THREE.Color(theme.palette.skyTop);
     this.scene.fog = new THREE.FogExp2(theme.palette.fog, 0.008);
     this.renderer.toneMappingExposure = theme.lightingDefaults.exposure;
+    if (this.skyDome && this.skyDome.material instanceof THREE.ShaderMaterial) {
+      this.skyDome.material.uniforms.uTopColor!.value = new THREE.Color(theme.palette.skyTop);
+      this.skyDome.material.uniforms.uBottomColor!.value = new THREE.Color(theme.palette.skyBottom);
+    }
+  }
+
+  private updateDeterministicWeather(weather: WeatherType, seed: number, timeSec: number, center: Vec3): void {
+    if (!this.weatherPoints) return;
+    if (weather === "clear") {
+      this.weatherPoints.visible = false;
+      return;
+    }
+    this.weatherPoints.visible = true;
+    const mat = this.weatherPoints.material as THREE.PointsMaterial;
+    if (weather === "rain") {
+      mat.color.set("#c7e2ff");
+      mat.size = 0.07;
+      mat.opacity = 0.72;
+    } else if (weather === "snow") {
+      mat.color.set("#ffffff");
+      mat.size = 0.12;
+      mat.opacity = 0.88;
+    } else {
+      mat.color.set("#ffe5a3");
+      mat.size = 0.09;
+      mat.opacity = 0.6;
+    }
+
+    // Lazily precompute deterministic particle anchor seeds (3 floats per particle)
+    if (!this.weatherSeeds) {
+      this.weatherSeeds = new Float32Array(WEATHER_PARTICLE_COUNT * 3);
+      const rng = createSeededRng(seed, 555, 0);
+      for (let i = 0; i < WEATHER_PARTICLE_COUNT * 3; i++) {
+        this.weatherSeeds[i] = rng.next();
+      }
+    }
+
+    const posAttr = this.weatherPoints.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const volumeW = 16;
+    const volumeH = 10;
+
+    for (let i = 0; i < WEATHER_PARTICLE_COUNT; i++) {
+      const sx = this.weatherSeeds[i * 3]!;
+      const sy = this.weatherSeeds[i * 3 + 1]!;
+      const sz = this.weatherSeeds[i * 3 + 2]!;
+
+      let x = center[0] + (sx - 0.5) * volumeW;
+      let y: number;
+      let z = center[2] + (sz - 0.5) * volumeW;
+
+      if (weather === "rain") {
+        y = ((sy * volumeH - timeSec * 9.5) % volumeH + volumeH) % volumeH;
+        x += Math.sin(sy * 6.28) * 0.25;
+      } else if (weather === "snow") {
+        y = ((sy * volumeH - timeSec * 1.6) % volumeH + volumeH) % volumeH;
+        x += Math.sin(timeSec * 1.4 + sx * 12) * 0.7;
+        z += Math.cos(timeSec * 1.1 + sz * 12) * 0.5;
+      } else {
+        // Golden drifting dust motes
+        y = 0.3 + ((sy * 4.5 + Math.sin(timeSec * 0.7 + sx * 9) * 0.35) % 4.5);
+        x += Math.sin(timeSec * 0.5 + sz * 8) * 0.6;
+      }
+
+      arr[i * 3] = x;
+      arr[i * 3 + 1] = y;
+      arr[i * 3 + 2] = z;
+    }
+    posAttr.needsUpdate = true;
   }
 
   private async loadGltfAsset(uri: string): Promise<LoadedGltfAsset | undefined> {
@@ -168,10 +311,17 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
   }
 
-  private createFallbackMesh(kind: "world" | "prop" | "actor" | "matte", id: string): THREE.Object3D {
+  private createFallbackMesh(kind: "world" | "prop" | "actor" | "matte", id: string, matteW = 36, matteH = 20): THREE.Object3D {
     const group = new THREE.Group();
     group.name = id;
-    if (kind === "world") {
+    if (kind === "matte") {
+      const plane = new THREE.Mesh(
+        new THREE.PlaneGeometry(matteW, matteH),
+        new THREE.MeshBasicMaterial({ color: "#7aa0c4", side: THREE.DoubleSide })
+      );
+      plane.position.y = matteH * 0.4;
+      group.add(plane);
+    } else if (kind === "world") {
       const ground = new THREE.Mesh(
         new THREE.PlaneGeometry(40, 40),
         new THREE.MeshStandardMaterial({ color: "#6e8b5c", roughness: 0.9 })
@@ -189,6 +339,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         new THREE.SphereGeometry(0.2, 16, 12),
         new THREE.MeshStandardMaterial({ color: "#f1c27d", roughness: 0.65 })
       );
+      head.name = "Head";
       head.position.y = 1.55;
       group.add(body, head);
     } else {
@@ -225,15 +376,21 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     for (const l of lightsToBuild) {
       const color = new THREE.Color(l.color || theme.palette.keyLight);
       if (l.preset === "ambient") {
-        group.add(new THREE.AmbientLight(color, l.intensity * 0.6));
+        const amb = new THREE.AmbientLight(color, l.intensity * 0.6);
+        group.add(amb);
+        this.lightRefs.set(l.id, amb);
         continue;
       }
 
       const dir = new THREE.DirectionalLight(color, l.intensity);
       let pos: Vec3 = l.position ?? [8, 12, 8];
       if (!l.position) {
-        if (l.preset === "golden-hour") pos = [14, 5.5, 9];
+        if (l.preset === "dawn") pos = [-14, 4.5, 8];
+        else if (l.preset === "noon") pos = [2, 18, 3];
+        else if (l.preset === "golden-hour") pos = [14, 5.5, 9];
+        else if (l.preset === "dusk") pos = [14, 3.5, -8];
         else if (l.preset === "moonlight") pos = [-8, 14, -6];
+        else if (l.preset === "neon") pos = [6, 6, 8];
         else if (l.preset === "noir") pos = [9, 7, 3];
         else if (l.preset === "overcast") pos = [2, 16, 4];
       }
@@ -248,9 +405,10 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       dir.shadow.camera.bottom = -16;
       dir.shadow.bias = -0.0005;
       group.add(dir);
+      this.lightRefs.set(l.id, dir);
 
-      // Subtle cool fill light
-      const fill = new THREE.DirectionalLight(new THREE.Color(theme.palette.fillLight), l.intensity * 0.35);
+      const fillColor = l.preset === "neon" ? new THREE.Color("#f472b6") : new THREE.Color(theme.palette.fillLight);
+      const fill = new THREE.DirectionalLight(fillColor, l.intensity * (l.preset === "neon" ? 0.65 : 0.35));
       fill.position.set(-pos[0], Math.max(3, pos[1] * 0.6), -pos[2] * 0.5);
       group.add(fill);
     }
@@ -263,12 +421,15 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       throw new Error("ThreeWebGL2Adapter.init() must be called before loadScene().");
     }
 
-    // Clear previous scene groups
     for (const grp of this.sceneGroups.values()) this.scene.remove(grp);
     for (const lgrp of this.sceneLights.values()) this.scene.remove(lgrp);
     this.sceneGroups.clear();
     this.sceneLights.clear();
     this.sceneObjects.clear();
+    this.lightRefs.clear();
+    this.weatherSeeds = undefined;
+
+    let numericCounter = 1;
 
     for (const sceneIr of ir.scenes) {
       if (signal?.aborted) throw new DOMException("Scene load aborted", "AbortError");
@@ -282,7 +443,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         for (const item of layer.items) {
           if (signal?.aborted) throw new DOMException("Scene load aborted", "AbortError");
 
-          const loaded = await this.loadGltfAsset(item.src);
+          const loaded = item.kind !== "matte" ? await this.loadGltfAsset(item.src) : undefined;
           let root: THREE.Object3D;
           const clips = new Map<string, THREE.AnimationClip>();
           let bounds: AABB = { min: [-0.5, 0, -0.5], max: [0.5, 1.7, 0.5] };
@@ -294,13 +455,22 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
               clips.set(clip.name.toLowerCase(), clip);
             }
           } else {
-            root = this.createFallbackMesh(item.kind, item.id);
+            root = this.createFallbackMesh(
+              item.kind,
+              item.id,
+              item.kind === "matte" ? item.width : undefined,
+              item.kind === "matte" ? item.height : undefined
+            );
           }
 
-          applyThemeToObject(root, this.theme);
+          if (item.kind !== "matte") {
+            applyThemeToObject(root, this.theme);
+          }
 
           const morphMeshes: THREE.Mesh[] = [];
+          let headNode: THREE.Object3D | undefined;
           root.traverse((n) => {
+            if (n.name === "Head" && !headNode) headNode = n;
             if (n instanceof THREE.Mesh && n.morphTargetInfluences && n.morphTargetDictionary) {
               morphMeshes.push(n);
             }
@@ -310,7 +480,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           sGroup.add(root);
           objMap.set(item.id, {
             id: item.id,
+            numericId: numericCounter++,
             root,
+            ...(headNode ? { headNode } : {}),
             ...(mixer ? { mixer } : {}),
             clips,
             morphMeshes,
@@ -319,7 +491,6 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         }
       }
 
-      // Preload explicit viseme timing tracks for scene dialogue
       for (const dlg of sceneIr.timeline.dialogues) {
         if (dlg.visemesSrc && this.assetResolver && !this.loadedVisemes.has(dlg.visemesSrc)) {
           try {
@@ -327,7 +498,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
             const text = new TextDecoder().decode(loadedV.bytes);
             this.loadedVisemes.set(dlg.visemesSrc, parseVisemeTrack(text, dlg.lang));
           } catch {
-            // Optional viseme file fallback handled gracefully
+            // Optional viseme fallback
           }
         }
       }
@@ -351,6 +522,14 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
   }
 
+  setAovMode(mode: AovRenderMode): void {
+    this.aovMode = mode;
+  }
+
+  setGuides(mode: CompositionGuideMode): void {
+    this.guideMode = mode;
+  }
+
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
@@ -370,15 +549,66 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
   }
 
+  private renderWithAov(scene: THREE.Scene, camera: THREE.PerspectiveCamera, objMap: Map<string, InstantiatedSceneObject>): void {
+    if (!this.renderer) return;
+    if (this.aovMode === "beauty") {
+      if (this.skyDome) this.skyDome.visible = true;
+      scene.overrideMaterial = null;
+      this.renderer.render(scene, camera);
+      return;
+    }
+
+    const prevBg = scene.background;
+    const prevFog = scene.fog;
+    if (this.skyDome) this.skyDome.visible = false;
+    scene.background = new THREE.Color("#000000");
+    scene.fog = null;
+
+    if (this.aovMode === "depth") {
+      scene.overrideMaterial = this.depthMat;
+      this.renderer.render(scene, camera);
+      scene.overrideMaterial = null;
+    } else if (this.aovMode === "normals") {
+      scene.overrideMaterial = this.normalMat;
+      this.renderer.render(scene, camera);
+      scene.overrideMaterial = null;
+    } else if (this.aovMode === "alpha") {
+      scene.overrideMaterial = this.alphaMat;
+      this.renderer.render(scene, camera);
+      scene.overrideMaterial = null;
+    } else if (this.aovMode === "objectId") {
+      // Temporarily swap per-object flat unique ID materials
+      const saved: Array<{ mesh: THREE.Mesh; mat: THREE.Material | THREE.Material[] }> = [];
+      const tempMats: THREE.MeshBasicMaterial[] = [];
+      for (const inst of objMap.values()) {
+        const idMat = new THREE.MeshBasicMaterial({ color: objectIdColor(inst.numericId) });
+        tempMats.push(idMat);
+        inst.root.traverse((n) => {
+          if (n instanceof THREE.Mesh && n.userData.__h6Outline !== true) {
+            saved.push({ mesh: n, mat: n.material });
+            n.material = idMat;
+          }
+        });
+      }
+      this.renderer.render(scene, camera);
+      for (const s of saved) s.mesh.material = s.mat;
+      for (const m of tempMats) m.dispose();
+    } else {
+      this.renderer.render(scene, camera);
+    }
+
+    scene.background = prevBg;
+    scene.fog = prevFog;
+    if (this.skyDome) this.skyDome.visible = true;
+  }
+
   async renderFrame(state: EvaluatedFrameState, ir: SceneIR): Promise<void> {
     if (!this.renderer || !this.scene || !this.camera || !this.compositeCtx || !this.glCanvas || !this.theme) {
       throw new Error("Renderer not initialized.");
     }
 
     this.currentFrame = state.frame;
-    this.currentSceneId = state.sceneId;
 
-    // Activate only current scene & lights
     for (const [sid, grp] of this.sceneGroups.entries()) {
       grp.visible = sid === state.sceneId;
     }
@@ -390,12 +620,18 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     const objMap = this.sceneObjects.get(state.sceneId);
     if (!sceneIr || !objMap) return;
 
-    // Update transforms, skeletal animations, and facial morph/viseme weights deterministically
+    // Apply light keyframe intensity overrides
+    for (const [lightId, ov] of Object.entries(state.lightOverrides)) {
+      const l = this.lightRefs.get(lightId);
+      if (l && ov.intensity !== undefined) l.intensity = ov.intensity;
+    }
+
+    // Update transforms, multi-action blended animations, actor look-at, opacity, and morph/visemes
     for (const [objId, evalObj] of Object.entries(state.objects)) {
       const inst = objMap.get(objId);
       if (!inst) continue;
 
-      inst.root.visible = evalObj.transform.visible;
+      inst.root.visible = evalObj.transform.visible && evalObj.opacity > 0.001;
       inst.root.position.set(
         evalObj.transform.position[0],
         evalObj.transform.position[1],
@@ -412,27 +648,62 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         evalObj.transform.scale[2]
       );
 
-      // Evaluate skeletal animation deterministically at explicit clipTimeSeconds
+      // Apply opacity if < 1
+      if (evalObj.opacity < 0.999) {
+        inst.root.traverse((n) => {
+          if (n instanceof THREE.Mesh && n.userData.__h6Outline !== true) {
+            const mats = Array.isArray(n.material) ? n.material : [n.material];
+            for (const m of mats) {
+              m.transparent = true;
+              m.opacity = evalObj.opacity;
+            }
+          }
+        });
+      }
+
+      // Evaluate simultaneous skeletal actions deterministically with blend weights
       if (inst.mixer) {
         inst.mixer.stopAllAction();
-        const primaryAction = evalObj.actions[evalObj.actions.length - 1];
-        const chosenClip =
-          (primaryAction ? inst.clips.get(primaryAction.clip.toLowerCase()) : undefined) ??
-          inst.clips.get("idle") ??
-          inst.clips.values().next().value;
-
-        if (chosenClip) {
-          const action = inst.mixer.clipAction(chosenClip);
-          action.reset();
-          action.enabled = true;
-          action.setEffectiveWeight(primaryAction ? primaryAction.weight : 1);
-          action.play();
-          const t = primaryAction ? primaryAction.clipTimeSeconds : state.sceneLocalSeconds;
-          inst.mixer.setTime(t);
+        if (evalObj.actions.length > 0) {
+          for (const act of evalObj.actions) {
+            const clip = inst.clips.get(act.clip.toLowerCase());
+            if (!clip) continue;
+            const action = inst.mixer.clipAction(clip);
+            action.reset();
+            action.enabled = true;
+            action.setEffectiveWeight(act.weight);
+            action.play();
+            action.time = clip.duration > 0 ? act.clipTimeSeconds % clip.duration : act.clipTimeSeconds;
+          }
+          inst.mixer.update(0);
+        } else {
+          const idleClip = inst.clips.get("idle") ?? inst.clips.values().next().value;
+          if (idleClip) {
+            const action = inst.mixer.clipAction(idleClip);
+            action.reset();
+            action.enabled = true;
+            action.setEffectiveWeight(1);
+            action.play();
+            inst.mixer.setTime(state.sceneLocalSeconds);
+          }
         }
       }
 
-      // Compute combined morph weights (emotion + explicit viseme track if active)
+      // Apply anatomical head look-at aiming when configured
+      if (evalObj.lookAtTarget && inst.headNode) {
+        const targetObj = state.objects[evalObj.lookAtTarget];
+        if (targetObj) {
+          const aim = solveActorLookAt(
+            evalObj.transform.position,
+            evalObj.transform.rotation[1],
+            targetObj.transform.position
+          );
+          inst.headNode.rotation.y = (aim.headYawDeg * Math.PI) / 180;
+          inst.headNode.rotation.x = (-aim.headPitchDeg * Math.PI) / 180;
+        }
+      }
+
+      // Combined morph targets (emotion + explicit visemes)
       const combinedMorphs: Record<string, number> = { ...evalObj.morphWeights };
       for (const dlg of state.activeDialogues) {
         if (dlg.actor === objId && dlg.visemesSrc) {
@@ -458,7 +729,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       }
     }
 
-    // Solve camera pose for current shot
+    // Solve camera pose (including keyframe focal-length overrides)
     const activeCamId = state.activeShot?.shot.camera ?? sceneIr.cameras[0]?.id;
     const camIr = sceneIr.cameras.find((c) => c.id === activeCamId) ?? {
       id: "default",
@@ -474,6 +745,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     const primaryTargetState = camIr.target ? state.objects[camIr.target] : undefined;
     const primaryTargetInst = camIr.target ? objMap.get(camIr.target) : undefined;
     const secondaryTargetState = camIr.secondaryTarget ? state.objects[camIr.secondaryTarget] : undefined;
+    const flKeyframed = state.cameraOverrides[camIr.id]?.focalLengthMm;
+    const flResolved = flKeyframed ?? state.activeShot?.shot.focalLengthMm;
 
     const pose = solveCameraPose({
       camera: camIr,
@@ -483,7 +756,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       seed: state.seed,
       ...(state.activeShot ? { motionOverride: state.activeShot.shot.motion } : {}),
       ...(state.activeShot?.shot.framing ? { framingOverride: state.activeShot.shot.framing } : {}),
-      ...(state.activeShot?.shot.focalLengthMm ? { focalLengthOverrideMm: state.activeShot.shot.focalLengthMm } : {}),
+      ...(flResolved !== undefined ? { focalLengthOverrideMm: flResolved } : {}),
       ...(primaryTargetState ? { targetPosition: primaryTargetState.transform.position } : {}),
       ...(primaryTargetInst ? { targetBounds: primaryTargetInst.bounds } : {}),
       ...(secondaryTargetState ? { secondaryPosition: secondaryTargetState.transform.position } : {})
@@ -498,33 +771,46 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.camera.lookAt(pose.lookAt[0], pose.lookAt[1], pose.lookAt[2]);
     this.camera.updateProjectionMatrix();
 
-    // WebGL2 render pass
-    this.renderer.render(this.scene, this.camera);
+    // Update deterministic weather particles centered near lookAt
+    this.updateDeterministicWeather(state.weather, state.seed, state.timeSeconds, pose.lookAt);
 
-    // Composite WebGL frame + 2D overlays (vignette, transitions, sanitized subtitles)
+    // WebGL2 render pass (beauty or selected AOV)
+    this.renderWithAov(this.scene, this.camera, objMap);
+
+    // Composite WebGL frame + 2D overlays
     this.compositeCtx.clearRect(0, 0, this.width, this.height);
     this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
 
-    let fadeAlpha = 0;
-    if (state.activeTransition) {
-      const tr = state.activeTransition;
-      if (tr.transition.type === "fade" || tr.transition.type === "dip-to-black" || tr.transition.type === "crossfade") {
-        fadeAlpha = tr.fromSceneId === state.sceneId ? tr.progress : 1 - tr.progress;
+    if (this.aovMode === "beauty") {
+      let fadeAlpha = 0;
+      if (state.activeTransition) {
+        const tr = state.activeTransition;
+        if (tr.transition.type === "fade" || tr.transition.type === "dip-to-black" || tr.transition.type === "crossfade") {
+          fadeAlpha = tr.fromSceneId === state.sceneId ? tr.progress : 1 - tr.progress;
+        }
       }
+
+      const vignetteEff = state.activeEffects.find((e) => e.type === "vignette");
+      const bloomEff = state.activeEffects.find((e) => e.type === "bloom");
+      const grainEff = state.activeEffects.find((e) => e.type === "film-grain" || e.type === "grain");
+      const hasCinemaSub = state.activeSubtitles.some((s) => s.position === "cinema");
+      const guidesFromCss = (ir.film.styles?.["--h6-guides"] ?? sceneIr.styles["--h6-guides"]) as CompositionGuideMode | undefined;
+
+      drawOverlaysToCanvas2D(this.compositeCtx, {
+        width: this.width,
+        height: this.height,
+        theme: this.theme,
+        subtitles: state.activeSubtitles,
+        ...(vignetteEff ? { vignetteIntensity: vignetteEff.intensity } : {}),
+        ...(bloomEff ? { bloomIntensity: bloomEff.intensity } : {}),
+        ...(grainEff ? { grainIntensity: grainEff.intensity } : {}),
+        colorGrade: state.colorGrade,
+        guides: this.guideMode !== "none" ? this.guideMode : (guidesFromCss ?? "none"),
+        fadeBlackAlpha: fadeAlpha,
+        letterbox: hasCinemaSub,
+        frameSeed: state.seed + state.frame * 31
+      });
     }
-
-    const vignetteEff = state.activeEffects.find((e) => e.type === "vignette");
-    const hasCinemaSub = state.activeSubtitles.some((s) => s.position === "cinema");
-
-    drawOverlaysToCanvas2D(this.compositeCtx, {
-      width: this.width,
-      height: this.height,
-      theme: this.theme,
-      subtitles: state.activeSubtitles,
-      ...(vignetteEff ? { vignetteIntensity: vignetteEff.intensity } : {}),
-      fadeBlackAlpha: fadeAlpha,
-      letterbox: hasCinemaSub
-    });
   }
 
   async captureFrame(format: "rgba" | "png-data-url" = "png-data-url"): Promise<FrameCaptureResult> {
@@ -570,9 +856,17 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         }
       });
     }
+    this.skyDome?.geometry.dispose();
+    if (this.skyDome?.material instanceof THREE.Material) this.skyDome.material.dispose();
+    this.weatherPoints?.geometry.dispose();
+    if (this.weatherPoints?.material instanceof THREE.Material) this.weatherPoints.material.dispose();
+    this.depthMat.dispose();
+    this.normalMat.dispose();
+    this.alphaMat.dispose();
     this.sceneGroups.clear();
     this.sceneLights.clear();
     this.sceneObjects.clear();
+    this.lightRefs.clear();
     this.loadedAssets.clear();
     this.loadedVisemes.clear();
     this.renderer?.dispose();
