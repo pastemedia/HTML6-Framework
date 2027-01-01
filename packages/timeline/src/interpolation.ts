@@ -33,6 +33,30 @@ export function evaluateCubicBezier(
   return sampleY(u);
 }
 
+/**
+ * Evaluates a damped harmonic spring curve (Remotion/Apple-style fluid physics settle).
+ * Default parameters (`stiffness=180`, `damping=18`) give a crisp UI snap with gentle overshoot.
+ */
+export function evaluateSpring(t: number, stiffness = 180, damping = 18): number {
+  const x = clamp01(t);
+  if (x === 0) return 0;
+  if (x === 1) return 1;
+  const omega = Math.sqrt(Math.max(1, stiffness));
+  const zeta = Math.max(0.05, damping / (2 * omega));
+  // Scale dimensionless time so the spring settles cleanly near x = 1
+  const sec = x * 0.9;
+  if (zeta < 1) {
+    const omegaD = omega * Math.sqrt(1 - zeta * zeta);
+    const decay = Math.exp(-zeta * omega * sec);
+    const raw =
+      1 - decay * (Math.cos(omegaD * sec) + ((zeta * omega) / omegaD) * Math.sin(omegaD * sec));
+    // Normalize endpoint slightly so x=1 hits 1.0 seamlessly
+    return raw;
+  }
+  const decay = Math.exp(-omega * sec);
+  return 1 - decay * (1 + omega * sec);
+}
+
 export function easeValue(
   t: number,
   mode: InterpolationMode,
@@ -44,6 +68,7 @@ export function easeValue(
   }
   if (mode === "step") return x < 1 ? 0 : 1;
   if (mode === "linear") return x;
+  if (mode === "spring") return evaluateSpring(x);
   // Smooth cubic Hermite (ease-in-out)
   return x * x * (3 - 2 * x);
 }

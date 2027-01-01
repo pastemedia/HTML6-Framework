@@ -84,7 +84,7 @@ export type TransitionType =
   | "glitch"
   | "displacement";
 export type AudioBus = "dialogue" | "music" | "effects" | "ambience";
-export type InterpolationMode = "step" | "linear" | "cubic";
+export type InterpolationMode = "step" | "linear" | "cubic" | "spring";
 export type LoopMode = "once" | "repeat" | "pingpong";
 
 export interface ResolvedStyles {

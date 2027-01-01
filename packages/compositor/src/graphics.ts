@@ -828,6 +828,146 @@ export function buildGraphicSvgDataUrl(
           </g>
         </svg>
       </div>`;
+  } else if (graphic.preset === "map-route") {
+    // Apple Maps-inspired 3D tilted vector street map with glowing Trim-Paths route,
+    // pulsing origin/destination pins, traveling navigation puck, and floating glass ETA pill
+    const bgCol = String(graphic.props.bg ?? "#0b1220");
+    const routeCol = accent || "#0a84ff";
+    const fgCol = String(graphic.props.color ?? "#f8fafc");
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+    const drawU = easeInOutExpo(Math.max(0, Math.min(1, (elapsedSeconds - 0.1) / Math.max(0.45, durationSeconds * 0.72))));
+    const dashOffset = (1 - drawU).toFixed(4);
+    const tiltDeg = (48 - drawU * 10).toFixed(2);
+    const rotZ = (-14 + drawU * 18).toFixed(2);
+    const zoom = (1.02 + drawU * 0.18).toFixed(4);
+    const pulsePhase = (elapsedSeconds * 1.8) % 1;
+    const pulseR = (10 + pulsePhase * 22).toFixed(1);
+    const pulseOp = ((1 - pulsePhase) * 0.65).toFixed(3);
+    // Interpolate puck position along the cubic-like route waypoints
+    const pts: Array<[number, number]> = [
+      [110, 420],
+      [210, 320],
+      [290, 260],
+      [390, 175],
+      [485, 110]
+    ];
+    const segF = drawU * (pts.length - 1);
+    const segI = Math.min(pts.length - 2, Math.floor(segF));
+    const segT = segF - segI;
+    const puckX = (pts[segI]![0] + (pts[segI + 1]![0] - pts[segI]![0]) * segT).toFixed(1);
+    const puckY = (pts[segI]![1] + (pts[segI + 1]![1] - pts[segI]![1]) * segT).toFixed(1);
+    const etaSlide = ((1 - easeOutBack(Math.min(1, (elapsedSeconds - 0.15) / 0.45))) * 46 * s).toFixed(2);
+    const etaTitle = title || "12 min";
+    const etaSub = subtitle || "4.8 km · Fastest Route";
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;position:relative;overflow:hidden;
+        background:radial-gradient(circle at 50% 42%, #152238 0%, ${bgCol} 78%);
+        font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+        display:flex;align-items:center;justify-content:center;perspective:${px(960)};
+      ">
+        <div style="
+          width:${Math.round(Math.max(width, height) * 1.05)}px;height:${Math.round(Math.max(width, height) * 0.85)}px;
+          transform:rotateX(${tiltDeg}deg) rotateZ(${rotZ}deg) scale(${zoom});
+          transform-style:preserve-3d;display:flex;align-items:center;justify-content:center;
+        ">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 500" width="100%" height="100%">
+            <!-- Subtle Apple Maps street grid -->
+            <g stroke="rgba(148,163,184,0.18)" stroke-width="2">
+              <line x1="0" y1="70" x2="600" y2="70"/><line x1="0" y1="150" x2="600" y2="150"/>
+              <line x1="0" y1="230" x2="600" y2="230"/><line x1="0" y1="310" x2="600" y2="310"/>
+              <line x1="0" y1="390" x2="600" y2="390"/>
+              <line x1="90" y1="0" x2="90" y2="500"/><line x1="190" y1="0" x2="190" y2="500"/>
+              <line x1="290" y1="0" x2="290" y2="500"/><line x1="390" y1="0" x2="390" y2="500"/>
+              <line x1="490" y1="0" x2="490" y2="500"/>
+            </g>
+            <!-- City blocks -->
+            <g fill="rgba(30,41,59,0.58)">
+              <rect x="106" y="84" width="68" height="52" rx="8"/>
+              <rect x="206" y="84" width="68" height="52" rx="8"/>
+              <rect x="306" y="164" width="68" height="52" rx="8"/>
+              <rect x="106" y="244" width="68" height="52" rx="8"/>
+              <rect x="406" y="244" width="68" height="52" rx="8"/>
+              <rect x="206" y="324" width="68" height="52" rx="8"/>
+              <rect x="306" y="324" width="68" height="52" rx="8"/>
+            </g>
+            <!-- Glowing base route shadow -->
+            <path d="M110 420 L210 320 Q250 280 290 260 L390 175 L485 110" fill="none" stroke="${routeCol}" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" opacity="0.22" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${dashOffset}"/>
+            <!-- Crisp route core -->
+            <path d="M110 420 L210 320 Q250 280 290 260 L390 175 L485 110" fill="none" stroke="${routeCol}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${dashOffset}"/>
+            <!-- Origin pin -->
+            <circle cx="110" cy="420" r="8" fill="#ffffff" stroke="${routeCol}" stroke-width="4"/>
+            <!-- Destination pulsing ring + pin -->
+            <circle cx="485" cy="110" r="${pulseR}" fill="none" stroke="${routeCol}" stroke-width="3" opacity="${pulseOp}"/>
+            <circle cx="485" cy="110" r="10" fill="${routeCol}" stroke="#ffffff" stroke-width="3"/>
+            <!-- Traveling navigation puck -->
+            <circle cx="${puckX}" cy="${puckY}" r="13" fill="#ffffff" opacity="0.28"/>
+            <circle cx="${puckX}" cy="${puckY}" r="7" fill="#ffffff" stroke="${routeCol}" stroke-width="3.5"/>
+          </svg>
+        </div>
+        <!-- Frosted-glass Apple Maps ETA Pill -->
+        <div style="
+          position:absolute;bottom:9%;left:50%;
+          transform:translate(-50%, ${etaSlide}px);
+          min-width:${px(260)};max-width:86%;padding:${px(16)} ${px(26)};border-radius:${px(22)};
+          background:rgba(15,23,42,0.78);color:${fgCol};
+          border:1.5px solid rgba(255,255,255,0.22);
+          box-shadow:0 ${px(20)} ${px(48)} rgba(0,0,0,0.48), inset 0 1px 0 rgba(255,255,255,0.28);
+          display:flex;align-items:center;justify-content:space-between;gap:${px(20)};
+        ">
+          <div>
+            <div style="font-size:${Math.max(18, Math.round(height * 0.04))}px;font-weight:900;letter-spacing:-0.02em;color:${fgCol};">${etaTitle}</div>
+            <div style="margin-top:${px(3)};font-size:${Math.max(11, Math.round(height * 0.02))}px;font-weight:600;color:rgba(226,232,240,0.82);">${etaSub}</div>
+          </div>
+          <div style="
+            padding:${px(8)} ${px(16)};border-radius:999px;background:${routeCol};color:#ffffff;
+            font-size:${Math.max(11, Math.round(height * 0.02))}px;font-weight:800;letter-spacing:0.06em;
+          ">GO</div>
+        </div>
+      </div>`;
+  } else if (graphic.preset === "glass-sheet") {
+    // Apple-style floating frosted-glass UI sheet with hairline rim highlight, 3D tilt, and spring settle
+    const bgCol = String(graphic.props.bg ?? "transparent");
+    const fgCol = String(graphic.props.color ?? "#ffffff");
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+    const spring = easeOutBack(Math.min(1, elapsedSeconds / 0.5));
+    const liftY = ((1 - spring) * 64 * s).toFixed(2);
+    const tiltY = (Math.sin(elapsedSeconds * 1.4) * 5).toFixed(2);
+    const tiltX = (4 + Math.cos(elapsedSeconds * 1.1) * 3).toFixed(2);
+    const progW = (easeInOutExpo(progress) * 100).toFixed(1);
+    const sheetW = Math.round(Math.min(width * 0.82, 560 * s));
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;display:flex;align-items:center;justify-content:center;
+        background:${bgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+        perspective:${px(900)};padding:6%;box-sizing:border-box;
+      ">
+        <div style="
+          width:${sheetW}px;padding:${px(28)} ${px(32)};border-radius:${px(28)};
+          background:linear-gradient(145deg, rgba(255,255,255,0.22), rgba(15,23,42,0.58));
+          border:1.5px solid rgba(255,255,255,0.32);
+          box-shadow:0 ${px(28)} ${px(64)} rgba(0,0,0,0.46), inset 0 1px 0 rgba(255,255,255,0.45);
+          transform:translateY(${liftY}px) rotateX(${tiltX}deg) rotateY(${tiltY}deg) scale(${(0.92 + spring * 0.08).toFixed(4)});
+          color:${fgCol};
+        ">
+          <div style="display:flex;align-items:center;gap:${px(14)};">
+            <div style="
+              width:${px(42)};height:${px(42)};border-radius:${px(12)};
+              background:${accent};display:flex;align-items:center;justify-content:center;
+              color:#09090b;font-size:${px(20)};font-weight:900;box-shadow:0 ${px(8)} ${px(20)} ${accent}66;
+            ">●</div>
+            <div style="min-width:0;flex:1;">
+              <div style="font-size:${Math.max(14, Math.round(height * 0.032))}px;font-weight:800;letter-spacing:-0.01em;">${title || "Arriving in 4 min"}</div>
+              ${subtitle ? `<div style="margin-top:${px(2)};font-size:${Math.max(11, Math.round(height * 0.021))}px;color:rgba(241,245,249,0.78);font-weight:500;">${subtitle}</div>` : ""}
+            </div>
+          </div>
+          <div style="margin-top:${px(20)};height:${px(6)};border-radius:999px;background:rgba(255,255,255,0.18);overflow:hidden;">
+            <div style="height:100%;width:${progW}%;border-radius:999px;background:${accent};"></div>
+          </div>
+        </div>
+      </div>`;
   } else {
     // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes, stagger-preserving delays, SVG Trim-Paths & runtime interpolation
     const effectiveBpm = item.bpm ?? graphic.bpm;
@@ -868,7 +1008,9 @@ export function buildGraphicSvgDataUrl(
     graphic.preset === "browser-mockup" ||
     graphic.preset === "comparison-cards" ||
     graphic.preset === "step-flow" ||
-    graphic.preset === "mascot";
+    graphic.preset === "mascot" ||
+    graphic.preset === "map-route" ||
+    graphic.preset === "glass-sheet";
 
   const effectiveBpm = item.bpm ?? graphic.bpm;
   const beatVarsCss = (() => {

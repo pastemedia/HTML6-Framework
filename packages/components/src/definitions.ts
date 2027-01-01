@@ -285,7 +285,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       },
       at: { type: "duration", required: true, description: "Keyframe timestamp (e.g. 2.5s, 60f)." },
       value: { type: "string", required: true, description: "Scalar or vec3 value (e.g. '1 0 -2' or '85')." },
-      easing: { type: "enum", values: ["step", "linear", "cubic"], default: "cubic", description: "Interpolation mode to next keyframe." },
+      easing: { type: "enum", values: ["step", "linear", "cubic", "spring"], default: "cubic", description: "Interpolation mode to next keyframe." },
       bezier: { type: "string", description: "Optional cubic-bezier control points 'x1 y1 x2 y2'." }
     }
   },
@@ -331,7 +331,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "look-at": { type: "idref", description: "Optional target actor/prop ID for head aim during action." },
       "move-to": { type: "vec3", description: "Optional destination position in metres." },
       "rotate-to": { type: "vec3", description: "Optional destination Euler rotation in degrees." },
-      easing: { type: "enum", values: ["step", "linear", "cubic"], default: "cubic", description: "Interpolation mode." }
+      easing: { type: "enum", values: ["step", "linear", "cubic", "spring"], default: "cubic", description: "Interpolation mode." }
     }
   },
   {
@@ -484,10 +484,12 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
           "browser-mockup",
           "comparison-cards",
           "step-flow",
-          "mascot"
+          "mascot",
+          "map-route",
+          "glass-sheet"
         ],
         default: "custom",
-        description: "Built-in motion graphics, kinetic typography, or 2D flat-vector explainer preset, or custom HTML/SVG."
+        description: "Built-in motion graphics, kinetic typography, 2D explainer, or Apple-style UI/Maps preset, or custom HTML/SVG."
       },
       title: { type: "string", description: "Primary title text for built-in presets (separate items/beats with '|')." },
       subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets (separate card labels with '|')." },
