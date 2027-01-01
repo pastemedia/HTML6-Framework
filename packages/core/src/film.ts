@@ -42,10 +42,11 @@ export interface RenderFramesOptions {
 }
 
 export interface ExportFilmOptions {
-  format: "mp4" | "webm" | "png" | "aiv";
+  format: "mp4" | "webm" | "mov" | "png" | "aiv";
   output: string;
   start?: number;
   end?: number;
+  transparent?: boolean;
   signal?: AbortSignal;
 }
 
@@ -146,7 +147,8 @@ export class FilmInstance {
         quality: this.ir.film.quality,
         theme,
         ...(this.assetResolver ? { assetResolver: this.assetResolver } : {}),
-        preserveDrawingBuffer: true
+        preserveDrawingBuffer: true,
+        ...(this.ir.film.transparent ? { transparent: true } : {})
       });
       await adapter.loadScene(this.ir, signal);
     }

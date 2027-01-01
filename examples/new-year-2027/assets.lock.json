@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "0.1.0",
+  "assets": {
+    "village@1": {
+      "id": "village",
+      "version": "1",
+      "kind": "model",
+      "path": "assets/village.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -24,
+          -0.2,
+          -24
+        ],
+        "max": [
+          24,
+          6,
+          24
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed stylized village GLB (gabled cottages, chimneys, pine trees, lanterns, hills)",
+      "sha256": "37d03e39975d5d016d077db55ff45a1320a448dae20933ef2a59ef3c7445665a",
+      "size": 30716
+    },
+    "crate@1": {
+      "id": "crate",
+      "version": "1",
+      "kind": "model",
+      "path": "assets/crate.glb",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "materialProfile": "stylized",
+      "bounds": {
+        "min": [
+          -0.38,
+          0,
+          -0.38
+        ],
+        "max": [
+          0.38,
+          0.76,
+          0.38
+        ]
+      },
+      "provenance": "Procedurally generated MIT-licensed iron-banded wooden crate GLB",
+      "sha256": "49e0df9ed6212a2866cce1c8beeeac36f3e40bd02d86eb5f2fddf8e256662332",
+      "size": 4228
+    },
+    "sky-matte@1": {
+      "id": "sky-matte",
+      "version": "1",
+      "kind": "texture",
+      "path": "assets/sky-matte.png",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "provenance": "Procedurally generated MIT-licensed 2.5D matte backdrop PNG",
+      "sha256": "1a65b4df6fcec927756b1cc2f80459a012e64726e85e33079886b123783386c2",
+      "size": 1341
+    },
+    "sfx-countdown@1": {
+      "id": "sfx-countdown",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/sfx-countdown.wav",
+      "license": "MIT",
+      "provenance": "48kHz stereo SFX-only countdown crystal ticks and midnight air-whoosh riser",
+      "sha256": "3c87b72a1e26e4031e6d4f833662ba405bdc4ff8194f504a9cf41c7701d04bde",
+      "size": 672044
+    },
+    "sfx-midnight-reveal@1": {
+      "id": "sfx-midnight-reveal",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/sfx-midnight-reveal.wav",
+      "license": "MIT",
+      "provenance": "48kHz stereo SFX-only midnight shockwave gong, shimmer chime, and stereo fireworks",
+      "sha256": "4771d6a0f6acdd60a344e67e753d9b22b5609941c7ab9f933e969bf1d4bb5295",
+      "size": 672044
+    },
+    "sfx-finale-fireworks@1": {
+      "id": "sfx-finale-fireworks",
+      "version": "1",
+      "kind": "audio",
+      "path": "audio/sfx-finale-fireworks.wav",
+      "license": "MIT",
+      "provenance": "48kHz stereo SFX-only grand finale fireworks barrage and crackles",
+      "sha256": "73270d006d186714ebba6ec17f652b6ba135456110443668a3f9eafa673d7919",
+      "size": 576044
+    }
+  }
+}

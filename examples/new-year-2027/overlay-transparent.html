@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>New Year 2027 — Transparent Alpha VFX &amp; Motion-Graphics Overlay (Omega HTML6)</title>
+</head>
+<body>
+<!-- Independent framework: Omega HTML6 (@omega/html6) — not a browser standard.
+     Pure transparent-alpha overlay (no 3D world, no sky, no character, no music/voice).
+     Export with VP9 alpha WebM or Apple ProRes 4444 MOV to drop straight over ANY user character footage:
+       html6 render overlay-transparent.html --format webm --transparent --output overlay.webm
+       html6 render overlay-transparent.html --format mov  --transparent --output overlay.mov -->
+<h6-film id="new-year-2027-alpha-overlay" fps="24" width="1280" height="720" seed="2027" transparent="true" class="theme-anime quality-high">
+  <h6-var name="year" value="2027"></h6-var>
+  <h6-var name="accent" value="#ffd166"></h6-var>
+  <h6-var name="headline" value="HAPPY NEW YEAR 2027"></h6-var>
+  <h6-var name="subWish" value="नव वर्ष 2027 की हार्दिक शुभकामनाएँ"></h6-var>
+
+  <h6-scene id="alpha-celebration" duration="4.0s">
+    <h6-timeline>
+      <!-- Fireworks, confetti & ring-burst on true rgba(0,0,0,0) transparent canvas -->
+      <h6-effect id="alpha-ring" type="ring-burst" start="0s" end="1.2s" intensity="1.25" color="{{accent}}"></h6-effect>
+      <h6-effect id="alpha-fw" type="fireworks" start="0s" end="4.0s" intensity="1.5"></h6-effect>
+      <h6-effect id="alpha-conf" type="confetti" start="0.1s" end="4.0s" intensity="1.2"></h6-effect>
+
+      <!-- Top greeting card + bottom-left badge leave center 100% transparent for user character -->
+      <h6-graphic id="alpha-header" preset="glass-card" start="0.1s" end="3.85s" position="top" title="{{headline}}" subtitle="{{subWish}}" lang="hi" accent="{{accent}}"></h6-graphic>
+      <h6-graphic id="alpha-badge" preset="badge" start="0.2s" end="3.85s" position="bottom-left" title="{{year}} ALPHA VFX OVERLAY" accent="#38bdf8"></h6-graphic>
+
+      <!-- Beat-synced fireworks SFX only -->
+      <h6-sound id="alpha-sfx" src="asset:sfx-midnight-reveal@1" start="0s" end="3.5s" bus="effects" gain="0"></h6-sound>
+    </h6-timeline>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

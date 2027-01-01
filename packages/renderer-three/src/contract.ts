@@ -25,6 +25,7 @@ export interface RendererInitOptions {
   theme: ThemePack;
   assetResolver?: AssetResolver;
   preserveDrawingBuffer?: boolean;
+  transparent?: boolean;
 }
 
 export interface FrameCaptureResult {

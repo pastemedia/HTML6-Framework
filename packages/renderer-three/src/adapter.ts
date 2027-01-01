@@ -24,6 +24,7 @@ import {
   BoundedPassCache,
   buildRenderGraphPlan,
   computePassCacheKey,
+  drawGraphicsToCanvas2D,
   drawOverlaysToCanvas2D,
   type CompositionGuideMode,
   type RenderGraphPlan
@@ -135,6 +136,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private width = 1280;
   private height = 720;
   private currentFrame = 0;
+  private transparent = false;
   private aovMode: AovRenderMode = "beauty";
   private guideMode: CompositionGuideMode = "none";
   private tileViewport: { fullWidth: number; fullHeight: number; x: number; y: number; width: number; height: number } | undefined;
@@ -174,6 +176,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.width = options.width;
     this.height = options.height;
     this.theme = options.theme;
+    this.transparent = Boolean(options.transparent);
     if (options.assetResolver) {
       this.assetResolver = options.assetResolver;
     }
@@ -207,11 +210,13 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.glCanvas,
       antialias: true,
-      alpha: false,
+      alpha: true,
+      premultipliedAlpha: false,
       preserveDrawingBuffer: options.preserveDrawingBuffer ?? true,
       powerPreference: "high-performance"
     });
     this.renderer.setSize(this.graphPlan.width, this.graphPlan.height, false);
+    this.renderer.setClearColor(0x000000, this.transparent ? 0 : 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = options.theme.lightingDefaults.exposure;
@@ -237,6 +242,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.camera = new THREE.PerspectiveCamera(40, options.width / options.height, 0.1, 500);
 
     this.skyDome = createSkyDome(options.theme);
+    this.skyDome.visible = !this.transparent;
     this.scene.add(this.skyDome);
 
     const wGeo = new THREE.BufferGeometry();
@@ -251,10 +257,19 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
 
   private applySceneAtmosphere(theme: ThemePack, fogDensity = 0.008): void {
     if (!this.scene || !this.renderer) return;
+    this.renderer.toneMappingExposure = theme.lightingDefaults.exposure;
+    if (this.transparent) {
+      this.scene.background = null;
+      this.scene.fog = null;
+      this.renderer.setClearColor(0x000000, 0);
+      if (this.skyDome) this.skyDome.visible = false;
+      return;
+    }
+    this.renderer.setClearColor(0x000000, 1);
     this.scene.background = new THREE.Color(theme.palette.skyTop);
     this.scene.fog = fogDensity > 0 ? new THREE.FogExp2(theme.palette.fog, fogDensity) : null;
-    this.renderer.toneMappingExposure = theme.lightingDefaults.exposure;
     if (this.skyDome && this.skyDome.material instanceof THREE.ShaderMaterial) {
+      this.skyDome.visible = true;
       this.skyDome.material.uniforms.uTopColor!.value = new THREE.Color(theme.palette.skyTop);
       this.skyDome.material.uniforms.uBottomColor!.value = new THREE.Color(theme.palette.skyBottom);
     }
@@ -912,8 +927,16 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     ir: SceneIR
   ): void {
     if (!this.renderer) return;
+    const isTransparent = this.transparent || Boolean(ir.film.transparent);
     if (this.aovMode === "beauty") {
-      if (this.skyDome) this.skyDome.visible = true;
+      if (isTransparent) {
+        if (this.skyDome) this.skyDome.visible = false;
+        scene.background = null;
+        scene.fog = null;
+        this.renderer.setClearColor(0x000000, 0);
+      } else {
+        if (this.skyDome) this.skyDome.visible = true;
+      }
       scene.overrideMaterial = null;
       this.renderer.render(scene, camera);
       return;
@@ -986,7 +1009,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
 
     scene.background = prevBg;
     scene.fog = prevFog;
-    if (this.skyDome) this.skyDome.visible = true;
+    if (this.skyDome) this.skyDome.visible = !isTransparent;
   }
 
   async renderFrame(state: EvaluatedFrameState, ir: SceneIR): Promise<void> {
@@ -995,13 +1018,14 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
 
     this.currentFrame = state.frame;
+    const isTransparent = this.transparent || Boolean(ir.film.transparent);
 
     // Check BoundedPassCache for identical static/repeated frames (skip when tiled)
     const cacheKey = !this.tileViewport
       ? computePassCacheKey({
           geometryHash: ir.metadata.irHash ?? ir.film.id,
           materialHash: this.theme.id,
-          cameraHash: `${this.aovMode}:${this.guideMode}:${this.width}x${this.height}`,
+          cameraHash: `${this.aovMode}:${this.guideMode}:${isTransparent ? "alpha" : "opaque"}:${this.width}x${this.height}`,
           lightingHash: state.sceneId,
           timeDependencyHash: computeFrameStateHash(state),
           rendererId: this.id,
@@ -1060,7 +1084,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
 
     if (this.aovMode === "beauty") {
       // Subtle shallow-DOF edge softness when aperture <= 2.2 (dof-shallow)
-      if (passMeta.aperture !== undefined && passMeta.aperture <= 2.2) {
+      if (!isTransparent && passMeta.aperture !== undefined && passMeta.aperture <= 2.2) {
         this.compositeCtx.save();
         this.compositeCtx.globalAlpha = 0.22;
         this.compositeCtx.filter = "blur(2px)";
@@ -1079,20 +1103,31 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       const grainEff = state.activeEffects.find((e) => e.type === "film-grain" || e.type === "grain");
       const guidesFromCss = (sceneIr?.styles["--h6-guides"] ?? ir.film.styles?.["--h6-guides"]) as CompositionGuideMode | undefined;
 
+      const hasLetterboxEffect = state.activeEffects.some((e) => e.type === "letterbox");
+
       drawOverlaysToCanvas2D(this.compositeCtx, {
         width: this.width,
         height: this.height,
         theme: this.theme,
         subtitles: state.activeSubtitles,
+        effects: state.activeEffects,
+        sceneLocalFrame: state.sceneLocalFrame,
+        fps: ir.film.fps.num / ir.film.fps.den,
+        sceneSeed: state.seed,
         ...(vignetteEff ? { vignetteIntensity: vignetteEff.intensity } : {}),
         ...(bloomEff ? { bloomIntensity: bloomEff.intensity } : {}),
         ...(grainEff ? { grainIntensity: grainEff.intensity } : {}),
         colorGrade: state.colorGrade,
         guides: this.guideMode !== "none" ? this.guideMode : (guidesFromCss ?? "none"),
         fadeBlackAlpha: fadeAlpha,
-        letterbox: passMeta.hasCinemaSub,
+        letterbox: passMeta.hasCinemaSub || hasLetterboxEffect,
+        transparent: isTransparent,
         frameSeed: state.seed + state.frame * 31
       });
+
+      if (state.activeGraphics.length > 0) {
+        await drawGraphicsToCanvas2D(this.compositeCtx, state.activeGraphics, this.width, this.height);
+      }
     }
 
     if (cacheKey) {

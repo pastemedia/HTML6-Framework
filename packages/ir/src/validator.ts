@@ -30,6 +30,8 @@ const sceneIRSchema = {
         theme: { type: "string", minLength: 1 },
         quality: { enum: ["low", "medium", "high", "auto"] },
         totalFrames: { type: "integer", minimum: 0 },
+        transparent: { type: "boolean" },
+        variables: { type: "object", additionalProperties: { type: "string" } },
         styles: { type: "object" },
         location: { type: "object" }
       }
@@ -62,6 +64,7 @@ const sceneIRSchema = {
           lights: { type: "array" },
           timeline: { type: "object" },
           effects: { type: "array" },
+          graphics: { type: "array" },
           subtitles: { type: "array" },
           weather: { enum: ["clear", "rain", "snow", "dust"] },
           colorGrade: { enum: ["none", "warm", "cool", "sepia", "noir", "vibrant"] },

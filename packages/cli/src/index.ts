@@ -38,11 +38,36 @@ export interface CliResult {
   stderr?: string;
 }
 
-function parseFlags(args: string[]): { positional: string[]; flags: Record<string, string | boolean> } {
+function parseFlags(args: string[]): {
+  positional: string[];
+  flags: Record<string, string | boolean>;
+  variables: Record<string, string>;
+} {
   const positional: string[] = [];
   const flags: Record<string, string | boolean> = {};
+  const variables: Record<string, string> = {};
+  const recordVar = (raw: string) => {
+    const eq = raw.indexOf("=");
+    if (eq > 0) {
+      const k = raw.slice(0, eq).trim();
+      const v = raw.slice(eq + 1);
+      if (k) variables[k] = v;
+    }
+  };
   for (let i = 0; i < args.length; i++) {
     const token = args[i]!;
+    if (token === "--var") {
+      const next = args[i + 1];
+      if (next && !next.startsWith("--")) {
+        recordVar(next);
+        i++;
+      }
+      continue;
+    }
+    if (token.startsWith("--var=")) {
+      recordVar(token.slice("--var=".length));
+      continue;
+    }
     if (token.startsWith("--")) {
       const eq = token.indexOf("=");
       if (eq !== -1) {
@@ -61,7 +86,7 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
       positional.push(token);
     }
   }
-  return { positional, flags };
+  return { positional, flags, variables };
 }
 
 function createLocalStylesheetResolver(baseDir: string): (href: string) => string | undefined {
@@ -69,6 +94,16 @@ function createLocalStylesheetResolver(baseDir: string): (href: string) => strin
   return (href: string) => {
     if (href.includes("..") || path.isAbsolute(href)) return undefined;
     const resolved = path.resolve(absBase, href);
+    if (!resolved.startsWith(absBase + path.sep)) return undefined;
+    return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
+  };
+}
+
+function createLocalIncludeResolver(baseDir: string): (src: string) => string | undefined {
+  const absBase = path.resolve(baseDir);
+  return (src: string) => {
+    if (src.includes("..") || path.isAbsolute(src)) return undefined;
+    const resolved = path.resolve(absBase, src);
     if (!resolved.startsWith(absBase + path.sep)) return undefined;
     return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
   };
@@ -140,7 +175,7 @@ function mimeForPath(filePath: string): string {
 
 export function createPreviewServer(
   filePath: string,
-  options: { shorthand?: boolean } = {}
+  options: { shorthand?: boolean; transparent?: boolean; variables?: Record<string, string> } = {}
 ): { server: http.Server; irHash: string; filmId: string } {
   const absFilm = path.resolve(filePath);
   const filmDir = path.dirname(absFilm);
@@ -150,7 +185,10 @@ export function createPreviewServer(
     strict: true,
     offline: true,
     shorthand: Boolean(options.shorthand),
-    resolveStylesheet: createLocalStylesheetResolver(filmDir)
+    ...(options.transparent !== undefined ? { transparent: options.transparent } : {}),
+    ...(options.variables && Object.keys(options.variables).length > 0 ? { variables: options.variables } : {}),
+    resolveStylesheet: createLocalStylesheetResolver(filmDir),
+    resolveInclude: createLocalIncludeResolver(filmDir)
   });
   if (!compiled.ok || !compiled.ir) {
     throw new Error(
@@ -398,9 +436,21 @@ const ALL_COMMANDS = [
 
 export async function runCli(argv: string[]): Promise<CliResult> {
   const [command, ...rest] = argv;
-  const { positional, flags } = parseFlags(rest);
+  const { positional, flags, variables } = parseFlags(rest);
   const asJson = Boolean(flags.json);
   const shorthand = Boolean(flags.shorthand);
+  const transparentFlag = flags.transparent ? true : undefined;
+  const hasVars = Object.keys(variables).length > 0;
+  const compileOptsFor = (absFilm: string) => ({
+    file: absFilm,
+    strict: true,
+    offline: true,
+    shorthand,
+    ...(transparentFlag ? { transparent: true } : {}),
+    ...(hasVars ? { variables } : {}),
+    resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm)),
+    resolveInclude: createLocalIncludeResolver(path.dirname(absFilm))
+  });
 
   const emit = (exitCode: number, data: unknown, text: string): CliResult => ({
     exitCode,
@@ -412,14 +462,14 @@ export async function runCli(argv: string[]): Promise<CliResult> {
     const help = [
       "Omega HTML6 Framework CLI (v0.1.0) — independent framework, not a browser standard",
       "",
-      "Usage: html6 <command> [args] [--json] [--shorthand]",
+      "Usage: html6 <command> [args] [--json] [--shorthand] [--var key=val] [--transparent]",
       "",
       "Commands:",
       "  init [dir]                       Scaffold a local offline HTML6 film project",
       "  validate <film.html>             Validate markup, schemas, CSS cascade, and shot continuity",
       "  compile <film.html>              Compile HTML6 film to scene.ir.json and tree-shaken CSS",
       "  preview <film.html>              Start CSP-enforced local preview server with interactive player",
-      "  render <film.html>               Render PNG frames or encode MP4/WebM offline (--tiled supported)",
+      "  render <film.html>               Render PNG frames or encode MP4/WebM/MOV offline (--transparent, --tiled, --var)",
       "  pack <film.html>                 Pack film and locked assets into a secure .aiv archive",
       "  unpack <film.aiv>                Verify SHA-256 integrity and safely unpack an .aiv archive",
       "  inspect <film.html|.aiv>         Inspect scenes, shots, assets, duration, and hashes",
@@ -609,13 +659,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       const absFilm = path.resolve(filePath);
       const html = fs.readFileSync(absFilm, "utf8");
-      const res = compileHtml6(html, {
-        file: absFilm,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-      });
+      const res = compileHtml6(html, compileOptsFor(absFilm));
       const continuity = res.ir ? validateShotContinuity(res.ir) : [];
       const diagnostics = [...res.diagnostics, ...continuity];
       const payload = {
@@ -623,6 +667,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         file: absFilm,
         irHash: res.ir?.metadata.irHash ?? null,
         totalFrames: res.ir?.film.totalFrames ?? 0,
+        transparent: Boolean(res.ir?.film.transparent),
         diagnostics
       };
       const text = res.ok
@@ -640,13 +685,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       const absFilm = path.resolve(filePath);
       const outDir = path.resolve(String(flags.out ?? flags.output ?? "./dist-film"));
       const html = fs.readFileSync(absFilm, "utf8");
-      const res = compileHtml6(html, {
-        file: absFilm,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-      });
+      const res = compileHtml6(html, compileOptsFor(absFilm));
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Compilation failed.");
       }
@@ -699,13 +738,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       const absFilm = path.resolve(filePath);
       const html = fs.readFileSync(absFilm, "utf8");
-      const res = compileHtml6(html, {
-        file: absFilm,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-      });
+      const res = compileHtml6(html, compileOptsFor(absFilm));
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Cannot extract subtitles from invalid film.");
       }
@@ -757,13 +790,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       const absFilm = path.resolve(filePath);
       const html = fs.readFileSync(absFilm, "utf8");
-      const res = compileHtml6(html, {
-        file: absFilm,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-      });
+      const res = compileHtml6(html, compileOptsFor(absFilm));
       const { lockfile, baseDir } = findLockfileForFilm(absFilm);
       const assetAudit = auditAssetLockfile(lockfile);
       const missingAssets: string[] = [];
@@ -800,13 +827,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       const absFilm = path.resolve(filePath);
       const html = fs.readFileSync(absFilm, "utf8");
-      const res = compileHtml6(html, {
-        file: absFilm,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-      });
+      const res = compileHtml6(html, compileOptsFor(absFilm));
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Cannot pack invalid film.");
       }
@@ -840,6 +861,8 @@ export async function runCli(argv: string[]): Promise<CliResult> {
             endFrame: 1,
             widthOverride: 640,
             heightOverride: 360,
+            ...(transparentFlag ? { transparent: true } : {}),
+            ...(hasVars ? { variables } : {}),
             shorthand
           });
           previewWebp = await createPreviewWebp(
@@ -932,13 +955,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       const absTarget = path.resolve(target);
       const html = fs.readFileSync(absTarget, "utf8");
-      const res = compileHtml6(html, {
-        file: absTarget,
-        strict: true,
-        offline: true,
-        shorthand,
-        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absTarget))
-      });
+      const res = compileHtml6(html, compileOptsFor(absTarget));
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Inspect failed: invalid film.");
       }
@@ -951,12 +968,16 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         durationSeconds: Number((ir.film.totalFrames / fpsToFloat(ir.film.fps)).toFixed(3)),
         totalFrames: ir.film.totalFrames,
         theme: ir.film.theme,
+        transparent: Boolean(ir.film.transparent),
+        variables: ir.film.variables ?? {},
         scenes: ir.scenes.map((s) => ({
           id: s.id,
           frames: s.durationFrames,
           shots: s.timeline.shots.length,
           actions: s.timeline.actions.length,
           keyframes: s.timeline.keyframes?.length ?? 0,
+          graphics: s.graphics?.length ?? 0,
+          effects: s.effects.length,
           dialogues: s.timeline.dialogues.length
         })),
         assets: ir.assets.map((a) => a.uri),
@@ -965,7 +986,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       return emit(
         0,
         summary,
-        `Film "${summary.filmId}" | ${summary.resolution} @ ${fpsToFloat(ir.film.fps)}fps | ${summary.totalFrames} frames (${summary.durationSeconds}s) | theme=${summary.theme}`
+        `Film "${summary.filmId}" | ${summary.resolution} @ ${fpsToFloat(ir.film.fps)}fps | ${summary.totalFrames} frames (${summary.durationSeconds}s) | theme=${summary.theme}${summary.transparent ? " | alpha=true" : ""}`
       );
     }
 
@@ -978,13 +999,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (flags["blender-script"]) {
         const absFilm = path.resolve(filePath);
         const html = fs.readFileSync(absFilm, "utf8");
-        const compiled = compileHtml6(html, {
-          file: absFilm,
-          strict: true,
-          offline: true,
-          shorthand,
-          resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
-        });
+        const compiled = compileHtml6(html, compileOptsFor(absFilm));
         if (!compiled.ok || !compiled.ir) {
           return emit(1, { ok: false, diagnostics: compiled.diagnostics }, "Cannot translate invalid film for Blender.");
         }
@@ -1012,7 +1027,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         );
       }
 
-      const format = String(flags.format ?? "mp4") as "mp4" | "webm" | "png";
+      const format = String(flags.format ?? "mp4") as "mp4" | "webm" | "mov" | "png";
       const outputPath = path.resolve(
         String(flags.output ?? flags.out ?? (format === "png" ? "./output/frames" : `./output/film.${format}`))
       );
@@ -1027,6 +1042,8 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         ...(flags.end !== undefined ? { endFrame: Number(flags.end) } : {}),
         ...(flags.width !== undefined ? { widthOverride: Number(flags.width) } : {}),
         ...(flags.height !== undefined ? { heightOverride: Number(flags.height) } : {}),
+        ...(transparentFlag ? { transparent: true } : {}),
+        ...(hasVars ? { variables } : {}),
         ...(flags.tiled ? { tiled: true } : {}),
         ...(flags["tile-size"] !== undefined ? { tileSize: Number(flags["tile-size"]) } : {}),
         ...(flags["tile-overlap"] !== undefined ? { tileOverlap: Number(flags["tile-overlap"]) } : {}),
@@ -1043,12 +1060,13 @@ export async function runCli(argv: string[]): Promise<CliResult> {
           framesRendered: exportRes.framesRendered,
           resumedFromCheckpoint: exportRes.resumedFromCheckpoint,
           audioMixed: exportRes.audioMixed,
+          transparent: exportRes.transparent,
           tiled: exportRes.tiled,
           workers: exportRes.workers,
           probe: exportRes.probe,
           elapsedMs: exportRes.elapsedMs
         },
-        `Rendered ${exportRes.framesRendered} frame(s) with ${exportRes.workers} worker(s) -> ${exportRes.outputPath} in ${(exportRes.elapsedMs / 1000).toFixed(2)}s`
+        `Rendered ${exportRes.framesRendered} frame(s) with ${exportRes.workers} worker(s)${exportRes.transparent ? " [alpha]" : ""} -> ${exportRes.outputPath} in ${(exportRes.elapsedMs / 1000).toFixed(2)}s`
       );
     }
 
@@ -1058,7 +1076,11 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
       const port = Number(flags.port ?? 4173);
-      const { server, irHash, filmId } = createPreviewServer(filePath, { shorthand });
+      const { server, irHash, filmId } = createPreviewServer(filePath, {
+        shorthand,
+        ...(transparentFlag ? { transparent: true } : {}),
+        ...(hasVars ? { variables } : {})
+      });
       await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
       const addr = server.address();
       const boundPort = typeof addr === "object" && addr ? addr.port : port;

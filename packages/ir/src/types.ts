@@ -273,6 +273,18 @@ export interface EffectIR {
   location?: SourceLocation;
 }
 
+export interface GraphicIR {
+  id: string;
+  startFrame: number;
+  endFrame: number;
+  preset: string;
+  html: string;
+  css?: string;
+  props: Record<string, string | number | boolean>;
+  styles: ResolvedStyles;
+  location?: SourceLocation;
+}
+
 export interface SubtitleIR {
   id: string;
   track?: string;
@@ -310,6 +322,7 @@ export interface SceneNodeIR {
   lights: LightIR[];
   timeline: SceneTimelineIR;
   effects: EffectIR[];
+  graphics?: GraphicIR[];
   subtitles: SubtitleIR[];
   weather?: WeatherType;
   colorGrade?: ColorGradePreset;
@@ -328,6 +341,8 @@ export interface SceneIR {
     theme: string;
     quality: QualityProfile;
     totalFrames: number;
+    transparent?: boolean;
+    variables?: Record<string, string>;
     styles?: ResolvedStyles;
     location?: SourceLocation;
   };

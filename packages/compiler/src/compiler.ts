@@ -15,6 +15,7 @@ import {
   type Diagnostic,
   type DialogueIR,
   type EffectIR,
+  type GraphicIR,
   type KeyframeIR,
   type KeyframeProperty,
   type LayerIR,
@@ -52,12 +53,19 @@ import { defaultThemeRegistry, type ThemeRegistry } from "@omega/html6-themes";
 import { parseCssRules, parseInlineStyle } from "./css-parser.js";
 import { parseDomElement, parseHtml6Document, type ParsedDocument, type ParsedElementNode } from "./parser.js";
 import { desugarShorthandHtml6 } from "./shorthand.js";
+import { expandHtml6Templates, sanitizeGraphicMarkup } from "./templates.js";
 
 export interface CompileOptions {
   file?: string;
   css?: string;
   /** Optional synchronous local stylesheet resolver for <link rel="stylesheet" href="..."> */
   resolveStylesheet?: (href: string) => string | undefined;
+  /** Optional synchronous local sub-composition resolver for <h6-include src="..."> */
+  resolveInclude?: (src: string) => string | undefined;
+  /** Optional template variable overrides ({{name}}) taking precedence over <h6-var> / data-h6-vars */
+  variables?: Record<string, string>;
+  /** Override film transparent alpha-channel rendering */
+  transparent?: boolean;
   strict?: boolean;
   offline?: boolean;
   shorthand?: boolean;
@@ -465,7 +473,38 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const dialogues: DialogueIR[] = [];
     const audio: AudioClipIR[] = [];
     const effects: EffectIR[] = [];
+    const graphics: GraphicIR[] = [];
     const subtitles: SubtitleIR[] = [];
+
+    const compileGraphicNode = (
+      node: ParsedElementNode,
+      graphicId: string,
+      cascadeStyles: ResolvedStyles
+    ) => {
+      const gStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
+      const gEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+      const props: Record<string, string | number | boolean> = {};
+      if (node.attrs.title) props.title = sanitizeOverlayText(node.attrs.title);
+      if (node.attrs.subtitle) props.subtitle = sanitizeOverlayText(node.attrs.subtitle);
+      if (node.attrs.accent) props.accent = node.attrs.accent.trim();
+      if (node.attrs.from !== undefined) props.from = Number(node.attrs.from);
+      if (node.attrs.to !== undefined) props.to = Number(node.attrs.to);
+      if (node.attrs.unit) props.unit = sanitizeOverlayText(node.attrs.unit);
+      if (node.attrs.lang) props.lang = node.attrs.lang.trim();
+      if (node.attrs.position) props.position = node.attrs.position.trim();
+      if (node.attrs.opacity !== undefined) props.opacity = Number(node.attrs.opacity);
+      const safeHtml = sanitizeGraphicMarkup(node.innerHtml ?? node.text ?? "", offline);
+      graphics.push({
+        id: graphicId,
+        startFrame: gStart,
+        endFrame: Math.max(gStart + 1, gEnd),
+        preset: (node.attrs.preset ?? "custom").trim(),
+        html: safeHtml,
+        props,
+        styles: cascadeStyles,
+        location: node.location
+      });
+    };
 
     const stageIds = new Set<string>();
     const actorIds = new Set<string>();
@@ -584,16 +623,24 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       } else if (node.tag === "h6-effect") {
         const effStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
         const effEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+        const params: Record<string, string | number | boolean> = {};
+        if (node.attrs.text) params.text = sanitizeOverlayText(node.attrs.text);
+        if (node.attrs.subtext) params.subtext = sanitizeOverlayText(node.attrs.subtext);
+        if (node.attrs.color) params.color = node.attrs.color.trim();
+        if (node.attrs.lang) params.lang = node.attrs.lang.trim();
+        if (node.attrs.position) params.position = node.attrs.position.trim();
         effects.push({
           id: itemId,
           type: node.attrs.type ?? "vignette",
           startFrame: effStart,
-          endFrame: effEnd,
+          endFrame: Math.max(effStart + 1, effEnd),
           intensity: Number(node.attrs.intensity ?? 0.5),
-          params: {},
+          params,
           styles: cascade.styles,
           location: node.location
         });
+      } else if (node.tag === "h6-graphic") {
+        compileGraphicNode(node, itemId, cascade.styles);
       }
     };
 
@@ -606,7 +653,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       return existing;
     };
 
-    // Pass 1: layers, stage items, cameras, lights, standalone effects/subtitles
+    // Pass 1: layers, stage items, cameras, lights, standalone effects/graphics/subtitles
     const timelines: ParsedElementNode[] = [];
     for (const sc of child.children) {
       if (sc.tag === "h6-timeline") {
@@ -653,7 +700,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
-      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect") {
+      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect" || sc.tag === "h6-graphic") {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
@@ -982,16 +1029,24 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         } else if (entry.tag === "h6-effect") {
           const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
           const e = entry.attrs.end ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location) : durationFrames;
+          const params: Record<string, string | number | boolean> = {};
+          if (entry.attrs.text) params.text = sanitizeOverlayText(entry.attrs.text);
+          if (entry.attrs.subtext) params.subtext = sanitizeOverlayText(entry.attrs.subtext);
+          if (entry.attrs.color) params.color = entry.attrs.color.trim();
+          if (entry.attrs.lang) params.lang = entry.attrs.lang.trim();
+          if (entry.attrs.position) params.position = entry.attrs.position.trim();
           effects.push({
             id: entryId,
             type: entry.attrs.type ?? "vignette",
             startFrame: s,
             endFrame: Math.max(s + 1, e),
             intensity: Number(entry.attrs.intensity ?? 0.5),
-            params: {},
+            params,
             styles: cascade.styles,
             location: entry.location
           });
+        } else if (entry.tag === "h6-graphic") {
+          compileGraphicNode(entry, entryId, cascade.styles);
         }
       }
     }
@@ -1015,6 +1070,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         ...(keyframes.length > 0 ? { keyframes } : {})
       },
       effects,
+      ...(graphics.length > 0 ? { graphics } : {}),
       subtitles,
       ...(weather && weather !== "clear" ? { weather } : {}),
       ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),
@@ -1069,6 +1125,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     };
   }
 
+  const transparent = options.transparent ?? parseBool(filmEl.attrs.transparent, false);
+  const varsObj = options.variables && Object.keys(options.variables).length > 0 ? options.variables : undefined;
+
   const ir: SceneIR = {
     irVersion: "0.1.0",
     film: {
@@ -1080,6 +1139,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       theme: themePack.id,
       quality,
       totalFrames: cursorFrame,
+      ...(transparent ? { transparent: true } : {}),
+      ...(varsObj ? { variables: varsObj } : {}),
       styles: filmCascade.styles,
       location: filmEl.location
     },
@@ -1127,9 +1188,28 @@ function parseSafeFrames(raw: string, fps: RationalFps, diagnostics: Diagnostic[
 }
 
 export function compileHtml6(input: string | Element, options: CompileOptions = {}): CompileResult {
-  const source =
-    typeof input === "string" && options.shorthand ? desugarShorthandHtml6(input) : input;
-  const doc = typeof source === "string" ? parseHtml6Document(source, options.file) : parseDomElement(source);
+  if (typeof input === "string") {
+    const expanded = expandHtml6Templates(input, {
+      ...(options.variables ? { variables: options.variables } : {}),
+      ...(options.resolveInclude ? { resolveInclude: options.resolveInclude } : {}),
+      offline: options.offline ?? true,
+      ...(options.file ? { file: options.file } : {})
+    });
+    const source = options.shorthand ? desugarShorthandHtml6(expanded.html) : expanded.html;
+    const doc = parseHtml6Document(source, options.file);
+    const res = compileDocument(doc, {
+      ...options,
+      ...(Object.keys(expanded.variables).length > 0 ? { variables: expanded.variables } : {})
+    });
+    const mergedDiagnostics = [...expanded.diagnostics, ...res.diagnostics];
+    const hasTemplateErr = expanded.diagnostics.some((d) => d.severity === "error");
+    return {
+      ...res,
+      ok: res.ok && !hasTemplateErr,
+      diagnostics: mergedDiagnostics
+    };
+  }
+  const doc = parseDomElement(input);
   return compileDocument(doc, options);
 }
 

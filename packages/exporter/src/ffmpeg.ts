@@ -14,6 +14,8 @@ export interface MediaProbeResult {
   width: number;
   height: number;
   videoCodec: string;
+  pixFmt?: string;
+  hasAlpha?: boolean;
   audioCodec?: string;
 }
 
@@ -29,13 +31,14 @@ export async function checkFfmpegAvailable(): Promise<{ ffmpeg: boolean; ffprobe
 }
 
 export interface StreamingEncoderOptions {
-  format: "mp4" | "webm";
+  format: "mp4" | "webm" | "mov";
   width: number;
   height: number;
   fps: RationalFps;
   outputPath: string;
   audioWavPath?: string;
   inputFormat?: "rgba" | "png";
+  transparent?: boolean;
 }
 
 export interface StreamingEncoderHandle {
@@ -44,12 +47,71 @@ export interface StreamingEncoderHandle {
   abort(): void;
 }
 
+function appendCodecArgs(
+  args: string[],
+  format: "mp4" | "webm" | "mov",
+  transparent: boolean,
+  hasAudio: boolean
+): void {
+  if (format === "webm") {
+    if (transparent) {
+      args.push(
+        "-c:v", "libvpx-vp9",
+        "-pix_fmt", "yuva420p",
+        "-auto-alt-ref", "0",
+        "-b:v", "0",
+        "-crf", "24"
+      );
+    } else {
+      args.push(
+        "-c:v", "libvpx-vp9",
+        "-pix_fmt", "yuv420p",
+        "-b:v", "0",
+        "-crf", "30"
+      );
+    }
+    if (hasAudio) {
+      args.push("-c:a", "libopus", "-b:a", "128k");
+    }
+  } else if (format === "mov") {
+    args.push(
+      "-c:v", "prores_ks",
+      "-profile:v", transparent ? "4" : "3",
+      "-vendor", "apl0",
+      "-pix_fmt", transparent ? "yuva444p10le" : "yuv422p10le"
+    );
+    if (hasAudio) {
+      args.push("-c:a", "pcm_s16le", "-ar", "48000");
+    }
+  } else {
+    args.push(
+      "-c:v", "libx264",
+      "-preset", "fast",
+      "-crf", "20",
+      "-pix_fmt", "yuv420p",
+      "-color_primaries", "bt709",
+      "-color_trc", "bt709",
+      "-colorspace", "bt709",
+      "-movflags", "+faststart"
+    );
+    if (hasAudio) {
+      args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
+    }
+  }
+}
+
+function extForFormat(format: "mp4" | "webm" | "mov"): string {
+  if (format === "webm") return ".webm";
+  if (format === "mov") return ".mov";
+  return ".mp4";
+}
+
 /**
  * Spawns FFmpeg with streaming stdin backpressure and atomic temp-file rename on completion (Spec §10).
  */
 export function startStreamingFfmpegEncoder(opts: StreamingEncoderOptions): StreamingEncoderHandle {
   fs.mkdirSync(path.dirname(path.resolve(opts.outputPath)), { recursive: true });
-  const ext = opts.format === "webm" ? ".webm" : ".mp4";
+  const ext = extForFormat(opts.format);
   const tempPath = `${opts.outputPath}.tmp-${process.pid}-${Date.now()}${ext}`;
   const fpsStr = fpsToString(opts.fps);
   const inputFmt = opts.inputFormat ?? "png";
@@ -76,31 +138,7 @@ export function startStreamingFfmpegEncoder(opts: StreamingEncoderOptions): Stre
     args.push("-i", opts.audioWavPath);
   }
 
-  if (opts.format === "webm") {
-    args.push(
-      "-c:v", "libvpx-vp9",
-      "-pix_fmt", "yuv420p",
-      "-b:v", "0",
-      "-crf", "30"
-    );
-    if (opts.audioWavPath) {
-      args.push("-c:a", "libopus", "-b:a", "128k");
-    }
-  } else {
-    args.push(
-      "-c:v", "libx264",
-      "-preset", "fast",
-      "-crf", "20",
-      "-pix_fmt", "yuv420p",
-      "-color_primaries", "bt709",
-      "-color_trc", "bt709",
-      "-colorspace", "bt709",
-      "-movflags", "+faststart"
-    );
-    if (opts.audioWavPath) {
-      args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
-    }
-  }
+  appendCodecArgs(args, opts.format, Boolean(opts.transparent), Boolean(opts.audioWavPath));
 
   if (opts.audioWavPath) {
     args.push("-shortest");
@@ -155,19 +193,20 @@ export function startStreamingFfmpegEncoder(opts: StreamingEncoderOptions): Stre
 }
 
 /**
- * Encodes an existing numbered PNG frame sequence (`frame_000000.png`...) into MP4/WebM
+ * Encodes an existing numbered PNG frame sequence (`frame_000000.png`...) into MP4/WebM/MOV
  * using atomic temp-file rename.
  */
 export async function encodePngSequenceWithFfmpeg(opts: {
   framesDir: string;
   fps: RationalFps;
-  format: "mp4" | "webm";
+  format: "mp4" | "webm" | "mov";
   outputPath: string;
   startFrame?: number;
   audioWavPath?: string;
+  transparent?: boolean;
 }): Promise<string> {
   fs.mkdirSync(path.dirname(path.resolve(opts.outputPath)), { recursive: true });
-  const ext = opts.format === "webm" ? ".webm" : ".mp4";
+  const ext = extForFormat(opts.format);
   const tempPath = `${opts.outputPath}.tmp-${process.pid}-${Date.now()}${ext}`;
   const fpsStr = fpsToString(opts.fps);
 
@@ -183,22 +222,7 @@ export async function encodePngSequenceWithFfmpeg(opts: {
     args.push("-i", opts.audioWavPath);
   }
 
-  if (opts.format === "webm") {
-    args.push("-c:v", "libvpx-vp9", "-pix_fmt", "yuv420p", "-b:v", "0", "-crf", "30");
-    if (opts.audioWavPath) args.push("-c:a", "libopus", "-b:a", "128k");
-  } else {
-    args.push(
-      "-c:v", "libx264",
-      "-preset", "fast",
-      "-crf", "20",
-      "-pix_fmt", "yuv420p",
-      "-color_primaries", "bt709",
-      "-color_trc", "bt709",
-      "-colorspace", "bt709",
-      "-movflags", "+faststart"
-    );
-    if (opts.audioWavPath) args.push("-c:a", "aac", "-b:a", "192k", "-ar", "48000");
-  }
+  appendCodecArgs(args, opts.format, Boolean(opts.transparent), Boolean(opts.audioWavPath));
 
   args.push(tempPath);
   await execFileAsync("ffmpeg", args);
@@ -207,7 +231,7 @@ export async function encodePngSequenceWithFfmpeg(opts: {
 }
 
 /**
- * Probes an encoded video with ffprobe to verify exact frame count and A/V duration alignment.
+ * Probes an encoded video with ffprobe to verify exact frame count, pixel format, and A/V duration alignment.
  */
 export async function probeMediaFile(filePath: string): Promise<MediaProbeResult> {
   const { stdout } = await execFileAsync("ffprobe", [
@@ -223,6 +247,8 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
     streams?: Array<{
       codec_type?: string;
       codec_name?: string;
+      pix_fmt?: string;
+      tags?: Record<string, string>;
       nb_read_frames?: string;
       nb_frames?: string;
       duration?: string;
@@ -241,6 +267,13 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
   const frameCount = Number(vStream.nb_read_frames ?? vStream.nb_frames ?? 0);
   const videoDurationSeconds = Number(vStream.duration ?? data.format?.duration ?? 0);
   const audioDurationSeconds = aStream ? Number(aStream.duration ?? data.format?.duration ?? 0) : undefined;
+  const pixFmt = vStream.pix_fmt;
+  const hasAlpha = Boolean(
+    pixFmt?.startsWith("yuva") ||
+      pixFmt?.includes("rgba") ||
+      pixFmt?.includes("bgra") ||
+      vStream.tags?.alpha_mode === "1"
+  );
 
   return {
     frameCount,
@@ -249,6 +282,8 @@ export async function probeMediaFile(filePath: string): Promise<MediaProbeResult
     width: Number(vStream.width ?? 0),
     height: Number(vStream.height ?? 0),
     videoCodec: vStream.codec_name ?? "unknown",
+    ...(pixFmt ? { pixFmt } : {}),
+    hasAlpha,
     ...(aStream?.codec_name ? { audioCodec: aStream.codec_name } : {})
   };
 }

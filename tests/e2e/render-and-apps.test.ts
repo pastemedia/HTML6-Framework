@@ -373,4 +373,99 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       viteProc.kill("SIGTERM");
     }
   });
+
+  it("exports transparent VP9 alpha WebM, ProRes 4444 MOV, and true RGBA alpha PNGs with <h6-graphic> overlays", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-e2e-alpha-"));
+    const overlayPath = path.resolve("examples/new-year-2027/overlay-transparent.html");
+    const lockPath = path.resolve("examples/new-year-2027/assets.lock.json");
+
+    try {
+      // 1. Export transparent VP9 alpha WebM + keep RGBA PNG frames
+      const webmPath = path.join(tmpDir, "overlay-alpha.webm");
+      const framesDir = path.join(tmpDir, "frames");
+      const webmRes = await exportFilmHeadless({
+        filmHtmlPath: overlayPath,
+        lockfilePath: lockPath,
+        format: "webm",
+        transparent: true,
+        variables: { year: "2029", headline: "ALPHA TEST 2029" },
+        outputPath: webmPath,
+        framesDir,
+        startFrame: 12,
+        endFrame: 20,
+        widthOverride: 320,
+        heightOverride: 180,
+        includeAudio: false
+      });
+
+      expect(webmRes.transparent).toBe(true);
+      expect(webmRes.framesRendered).toBe(8);
+      expect(webmRes.probe?.videoCodec).toBe("vp9");
+      expect(webmRes.probe?.hasAlpha).toBe(true);
+      expect(webmRes.probe?.frameCount).toBe(8);
+
+      // Verify exported PNG is RGBA (colorType 6) and has both fully transparent (alpha=0) and opaque graphic pixels
+      const samplePng = fs.readFileSync(path.join(framesDir, "frame_000016.png"));
+      expect(samplePng[25]).toBe(6); // PNG color type 6 = RGBA
+
+      const browser = await chromium.launch({
+        executablePath: resolveChromeExecutable(),
+        headless: true,
+        args: ["--no-sandbox"]
+      });
+      try {
+        const page = await browser.newPage();
+        const dataUrl = `data:image/png;base64,${samplePng.toString("base64")}`;
+        const alphaStats = await page.evaluate(async (src) => {
+          const img = new Image();
+          await new Promise<void>((res, rej) => {
+            img.onload = () => res();
+            img.onerror = rej;
+            img.src = src;
+          });
+          const c = document.createElement("canvas");
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(img, 0, 0);
+          const data = ctx.getImageData(0, 0, c.width, c.height).data;
+          let zeroAlpha = 0;
+          let opaquePixels = 0;
+          for (let i = 3; i < data.length; i += 4) {
+            if (data[i] === 0) zeroAlpha++;
+            else if (data[i]! > 180) opaquePixels++;
+          }
+          return { total: data.length / 4, zeroAlpha, opaquePixels, topLeftAlpha: data[3] };
+        }, dataUrl);
+        expect(alphaStats.topLeftAlpha).toBe(0);
+        expect(alphaStats.zeroAlpha).toBeGreaterThan(alphaStats.total * 0.4);
+        expect(alphaStats.opaquePixels).toBeGreaterThan(500);
+      } finally {
+        await browser.close();
+      }
+
+      // 2. Export Apple ProRes 4444 MOV with 10-bit alpha (yuva444p10le)
+      const movPath = path.join(tmpDir, "overlay-alpha.mov");
+      const movRes = await exportFilmHeadless({
+        filmHtmlPath: overlayPath,
+        lockfilePath: lockPath,
+        format: "mov",
+        transparent: true,
+        outputPath: movPath,
+        startFrame: 12,
+        endFrame: 16,
+        widthOverride: 320,
+        heightOverride: 180,
+        includeAudio: false
+      });
+      expect(movRes.transparent).toBe(true);
+      expect(movRes.probe?.videoCodec).toBe("prores");
+      expect(movRes.probe?.pixFmt).toMatch(/^yuva444p(10|12)le$/);
+      expect(movRes.probe?.hasAlpha).toBe(true);
+      expect(movRes.probe?.frameCount).toBe(4);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
+

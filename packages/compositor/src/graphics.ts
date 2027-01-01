@@ -1,0 +1,217 @@
+import type { GraphicIR } from "@omega/html6-ir";
+
+export interface ActiveGraphicRenderItem {
+  graphic: GraphicIR;
+  progress: number;
+  elapsedSeconds: number;
+  durationSeconds: number;
+}
+
+function easeOutCubic(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return 1 - Math.pow(1 - t, 3);
+}
+
+function escapeXmlText(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function fontStack(lang: string): string {
+  const code = lang.trim().toLowerCase().split("-")[0] ?? "en";
+  switch (code) {
+    case "mni":
+      return "'Noto Sans Meetei Mayek', 'Noto Sans Bengali', 'Noto Sans', sans-serif";
+    case "bn":
+      return "'Noto Sans Bengali', 'Noto Sans', sans-serif";
+    case "hi":
+      return "'Noto Sans Devanagari', 'Noto Sans', sans-serif";
+    default:
+      return "'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif";
+  }
+}
+
+function alignmentCss(position: string): string {
+  switch (position) {
+    case "top":
+      return "align-items:flex-start;justify-content:center;padding-top:11%;";
+    case "bottom":
+      return "align-items:flex-end;justify-content:center;padding-bottom:11%;";
+    case "top-left":
+      return "align-items:flex-start;justify-content:flex-start;padding:10% 10%;";
+    case "top-right":
+      return "align-items:flex-start;justify-content:flex-end;padding:10% 10%;";
+    case "bottom-left":
+      return "align-items:flex-end;justify-content:flex-start;padding:10% 10%;";
+    case "bottom-right":
+      return "align-items:flex-end;justify-content:flex-end;padding:10% 10%;";
+    default:
+      return "align-items:center;justify-content:center;";
+  }
+}
+
+/**
+ * Builds a deterministic, sandboxed SVG + XHTML `<foreignObject>` document for an `<h6-graphic>`
+ * motion-graphics layer (HyperFrames-inspired HTML/CSS/SVG motion graphics with zero untrusted JS).
+ * Exposes `--h6-t`, `--h6-ease`, `--h6-in`, `--h6-out`, `--h6-time`, plus `{{count}}`, `{{progress}}`,
+ * and `{{percent}}` runtime interpolation tokens.
+ */
+export function buildGraphicSvgDataUrl(
+  item: ActiveGraphicRenderItem,
+  width: number,
+  height: number
+): string {
+  const { graphic, progress, elapsedSeconds, durationSeconds } = item;
+  const inT = easeOutCubic(elapsedSeconds / Math.min(0.45, Math.max(0.15, durationSeconds * 0.3)));
+  const outT =
+    elapsedSeconds > durationSeconds - 0.35
+      ? 1 - easeOutCubic((elapsedSeconds - (durationSeconds - 0.35)) / 0.35)
+      : 1;
+  const alpha = Math.max(0, Math.min(1, inT * outT * Number(graphic.props.opacity ?? 1)));
+  const ease = easeOutCubic(progress);
+
+  const accent = String(graphic.props.accent ?? "#ffd166");
+  const title = escapeXmlText(String(graphic.props.title ?? ""));
+  const subtitle = escapeXmlText(String(graphic.props.subtitle ?? ""));
+  const lang = String(graphic.props.lang ?? "en");
+  const pos = String(graphic.props.position ?? "center");
+  const fromVal = Number(graphic.props.from ?? 0);
+  const toVal = Number(graphic.props.to ?? 100);
+  const unit = escapeXmlText(String(graphic.props.unit ?? ""));
+  const animatedCount = Math.round(fromVal + (toVal - fromVal) * ease);
+
+  const s = Math.max(0.25, height / 720);
+  const px = (n: number) => `${Math.max(1, Math.round(n * s))}px`;
+  const slidePx = ((1 - inT) * 28 * s).toFixed(2);
+  const scale = (0.94 + inT * 0.06).toFixed(4);
+  const barPct = (inT * 100).toFixed(1);
+
+  let bodyMarkup = "";
+
+  if (graphic.preset === "glass-card") {
+    bodyMarkup = `
+      <div style="
+        max-width:76%;padding:${px(26)} ${px(42)};border-radius:${px(18)};
+        background:linear-gradient(135deg,rgba(15,23,42,0.72),rgba(15,23,42,0.48));
+        border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent}88;
+        box-shadow:0 ${px(16)} ${px(38)} rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22);
+        transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};
+        text-align:center;color:#ffffff;font-family:${fontStack(lang)};
+      ">
+        <div style="height:${px(3)};width:${barPct}%;margin:0 auto ${px(14)};background:linear-gradient(90deg,transparent,${accent},transparent);border-radius:2px;"></div>
+        ${title ? `<div style="font-size:${Math.round(height * 0.064)}px;font-weight:800;letter-spacing:0.03em;text-shadow:0 0 ${px(22)} ${accent}99;">${title}</div>` : ""}
+        ${subtitle ? `<div style="margin-top:${px(10)};font-size:${Math.round(height * 0.03)}px;font-weight:600;color:${accent};letter-spacing:0.06em;">${subtitle}</div>` : ""}
+      </div>`;
+  } else if (graphic.preset === "lower-third") {
+    bodyMarkup = `
+      <div style="
+        display:flex;align-items:center;gap:${px(16)};padding:${px(14)} ${px(28)};border-radius:${px(12)};
+        background:linear-gradient(90deg,rgba(9,13,24,0.86),rgba(9,13,24,0.58));
+        border-left:${px(5)} solid ${accent};
+        box-shadow:0 ${px(10)} ${px(24)} rgba(0,0,0,0.45);
+        transform:translateX(${(-Number(slidePx) * 1.4).toFixed(2)}px);opacity:${alpha.toFixed(3)};
+        font-family:${fontStack(lang)};color:#ffffff;
+      ">
+        <div>
+          ${title ? `<div style="font-size:${Math.round(height * 0.038)}px;font-weight:800;letter-spacing:0.02em;">${title}</div>` : ""}
+          ${subtitle ? `<div style="margin-top:${px(4)};font-size:${Math.round(height * 0.023)}px;font-weight:500;color:${accent};">${subtitle}</div>` : ""}
+        </div>
+      </div>`;
+  } else if (graphic.preset === "badge") {
+    bodyMarkup = `
+      <div style="
+        display:inline-flex;align-items:center;gap:${px(10)};padding:${px(10)} ${px(22)};border-radius:999px;
+        background:rgba(12,18,32,0.78);border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent};
+        box-shadow:0 ${px(6)} ${px(20)} rgba(0,0,0,0.4), 0 0 ${px(14)} ${accent}55;
+        transform:scale(${scale});opacity:${alpha.toFixed(3)};
+        font-family:${fontStack(lang)};color:#ffffff;font-size:${Math.round(height * 0.026)}px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
+      ">
+        <span style="width:${px(10)};height:${px(10)};border-radius:50%;background:${accent};box-shadow:0 0 ${px(10)} ${accent};display:inline-block;"></span>
+        <span>${title || subtitle}</span>
+      </div>`;
+  } else if (graphic.preset === "stat-counter") {
+    bodyMarkup = `
+      <div style="
+        padding:${px(22)} ${px(38)};border-radius:${px(16)};
+        background:linear-gradient(135deg,rgba(15,23,42,0.82),rgba(15,23,42,0.58));
+        border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent}88;text-align:center;
+        transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};
+        font-family:${fontStack(lang)};color:#ffffff;
+      ">
+        <div style="font-size:${Math.round(height * 0.11)}px;font-weight:900;color:${accent};font-variant-numeric:tabular-nums;text-shadow:0 0 ${px(24)} ${accent}88;">${animatedCount}${unit}</div>
+        ${title ? `<div style="margin-top:${px(4)};font-size:${Math.round(height * 0.028)}px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;">${title}</div>` : ""}
+        ${subtitle ? `<div style="margin-top:${px(4)};font-size:${Math.round(height * 0.021)}px;color:#cbd5e1;">${subtitle}</div>` : ""}
+      </div>`;
+  } else if (graphic.preset === "countdown-hud") {
+    const hudSize = Math.max(80, Math.round(260 * s));
+    const ringCircum = 2 * Math.PI * 108;
+    const dashOffset = (ringCircum * (1 - ease)).toFixed(2);
+    bodyMarkup = `
+      <div style="position:relative;width:${hudSize}px;height:${hudSize}px;display:flex;align-items:center;justify-content:center;transform:scale(${scale});opacity:${alpha.toFixed(3)};font-family:${fontStack(lang)};">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" width="${hudSize}" height="${hudSize}" style="position:absolute;inset:0;">
+          <circle cx="130" cy="130" r="108" fill="rgba(8,12,24,0.48)" stroke="${accent}44" stroke-width="6"/>
+          <circle cx="130" cy="130" r="108" fill="none" stroke="${accent}" stroke-width="6" stroke-linecap="round"
+            stroke-dasharray="${ringCircum.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 130 130)"/>
+        </svg>
+        <div style="position:relative;text-align:center;color:#ffffff;">
+          <div style="font-size:${Math.round(88 * s)}px;font-weight:900;line-height:1;text-shadow:0 0 ${px(24)} ${accent};">${title || String(animatedCount)}</div>
+          ${subtitle ? `<div style="margin-top:${px(8)};font-size:${Math.round(18 * s)}px;font-weight:700;letter-spacing:0.18em;color:${accent};">${subtitle}</div>` : ""}
+        </div>
+      </div>`;
+  } else {
+    // Custom sanitized declarative HTML/CSS/SVG with runtime progress interpolation
+    const interpolated = graphic.html
+      .replace(/\{\{\s*count\s*\}\}/g, String(animatedCount))
+      .replace(/\{\{\s*progress\s*\}\}/g, progress.toFixed(4))
+      .replace(/\{\{\s*percent\s*\}\}/g, `${Math.round(progress * 100)}%`)
+      .replace(/\{\{\s*time\s*\}\}/g, elapsedSeconds.toFixed(2));
+    bodyMarkup = `
+      <div style="transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};font-family:${fontStack(lang)};">
+        ${interpolated}
+      </div>`;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  <foreignObject x="0" y="0" width="${width}" height="${height}">
+    <div xmlns="http://www.w3.org/1999/xhtml" style="
+      width:${width}px;height:${height}px;box-sizing:border-box;
+      display:flex;${alignmentCss(pos)}
+      --h6-t:${progress.toFixed(5)};
+      --h6-ease:${ease.toFixed(5)};
+      --h6-in:${inT.toFixed(5)};
+      --h6-out:${outT.toFixed(5)};
+      --h6-time:${elapsedSeconds.toFixed(4)};
+    ">${bodyMarkup}</div>
+  </foreignObject>
+</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Deterministically rasterizes sandboxed HTML/CSS/SVG `<h6-graphic>` layers onto the
+ * composite Canvas2D frame without executing any JavaScript or tainting canvas readback.
+ */
+export async function drawGraphicsToCanvas2D(
+  ctx: CanvasRenderingContext2D,
+  graphics: readonly ActiveGraphicRenderItem[],
+  width: number,
+  height: number
+): Promise<void> {
+  if (graphics.length === 0 || typeof Image === "undefined") return;
+  for (const item of graphics) {
+    const dataUrl = buildGraphicSvgDataUrl(item, width, height);
+    await new Promise<void>((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = dataUrl;
+    });
+  }
+}

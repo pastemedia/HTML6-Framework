@@ -50,7 +50,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "root",
     description: "Root film container defining rational FPS, output resolution, seed, theme, and quality profile.",
     allowedParents: ["body", "div", "main", "section", "document"],
-    allowedChildren: ["h6-scene", "h6-transition"],
+    allowedChildren: ["h6-scene", "h6-transition", "h6-var", "h6-include"],
     attributes: {
       ...COMMON_ATTRS,
       id: { type: "id", required: true, description: "Film identifier." },
@@ -60,6 +60,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       seed: { type: "integer", default: 42, description: "Deterministic PRNG seed." },
       theme: { type: "string", default: "semiflat", description: "Default theme pack ID." },
       quality: { type: "enum", values: ["low", "medium", "high", "auto"], default: "auto", description: "Render quality profile." },
+      transparent: { type: "boolean", default: false, description: "Render with a transparent alpha channel for VP9/ProRes overlay export." },
       title: { type: "string", description: "Human-readable film title." }
     }
   },
@@ -73,8 +74,10 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "h6-camera",
       "h6-light",
       "h6-timeline",
+      "h6-graphic",
       "h6-effect",
       "h6-subtitle",
+      "h6-include",
       "h6-world",
       "h6-prop",
       "h6-matte",
@@ -93,7 +96,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "structure",
     description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-subtitle"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-graphic", "h6-subtitle", "h6-include"],
     attributes: {
       ...COMMON_ATTRS,
       kind: {
@@ -358,15 +361,20 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-effect",
     category: "post",
-    description: "Registered visual or post-processing effect.",
+    description: "Registered visual, VFX, or kinetic motion-graphics effect (bloom, vignette, film-grain, fireworks, confetti, lens-flare, title, letterbox).",
     allowedParents: ["h6-scene", "h6-layer", "h6-timeline"],
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
-      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, fog, rain)." },
+      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, fireworks, confetti, lens-flare, title, letterbox)." },
       start: { type: "duration", default: "0s", description: "Effect start time." },
       end: { type: "duration", description: "Effect end time." },
-      intensity: { type: "number", default: 0.5, description: "Normalized intensity [0..2]." }
+      intensity: { type: "number", default: 0.5, description: "Normalized intensity [0..2]." },
+      text: { type: "string", description: "Optional kinetic motion-graphics headline text (for type=title)." },
+      subtext: { type: "string", description: "Optional secondary tagline text (for type=title)." },
+      color: { type: "string", description: "Optional primary accent hex color (e.g. #ffd166)." },
+      lang: { type: "string", default: "en", description: "Language/script hint for kinetic typography." },
+      position: { type: "enum", values: ["center", "top", "bottom"], default: "center", description: "Vertical placement for kinetic motion-graphics titles." }
     }
   },
   {
@@ -380,6 +388,55 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       track: { type: "string", description: "Optional external subtitle track URI." },
       lang: { type: "string", default: "en", description: "Language filter or display language." },
       position: { type: "enum", values: ["bottom", "top", "cinema"], default: "bottom", description: "Overlay placement." }
+    }
+  },
+  {
+    tag: "h6-graphic",
+    category: "overlay",
+    description: "Sandboxed declarative HTML/CSS/SVG motion-graphics overlay driven by frame-accurate --h6-t [0..1] progress (zero untrusted JS).",
+    allowsTextContent: true,
+    allowedParents: ["h6-layer", "h6-scene", "h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      start: { type: "duration", default: "0s", description: "Graphic start time." },
+      end: { type: "duration", description: "Graphic end time." },
+      preset: {
+        type: "enum",
+        values: ["custom", "glass-card", "lower-third", "badge", "stat-counter", "countdown-hud"],
+        default: "custom",
+        description: "Built-in HyperFrames-style motion graphics preset or custom HTML/SVG."
+      },
+      title: { type: "string", description: "Primary title text for built-in presets." },
+      subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets." },
+      accent: { type: "string", description: "Primary accent hex color (e.g. #ffd166)." },
+      from: { type: "number", default: 0, description: "Animated counter start value (for stat-counter)." },
+      to: { type: "number", default: 100, description: "Animated counter end value (for stat-counter)." },
+      unit: { type: "string", description: "Optional suffix/unit for stat-counter (e.g. %, +, K)." },
+      lang: { type: "string", default: "en", description: "Language/script hint." },
+      position: { type: "enum", values: ["center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"], default: "center", description: "Placement inside the 80% title-safe area." },
+      opacity: { type: "number", default: 1, description: "Master opacity [0..1]." }
+    }
+  },
+  {
+    tag: "h6-var",
+    category: "structure",
+    description: "Declares an editable template variable default ({{name}}) overridable via SDK or CLI --var.",
+    allowedParents: ["h6-film", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      name: { type: "string", required: true, description: "Variable identifier referenced as {{name}}." },
+      value: { type: "string", required: true, description: "Default variable value." }
+    }
+  },
+  {
+    tag: "h6-include",
+    category: "structure",
+    description: "Mounts a reusable local sub-composition HTML fragment with optional var-* overrides.",
+    allowedParents: ["h6-film", "h6-scene", "h6-layer", "h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      src: { type: "string", required: true, description: "Relative local path to sub-composition HTML file." }
     }
   }
 ];

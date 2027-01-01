@@ -5,6 +5,7 @@ export interface ParsedElementNode {
   tag: string;
   attrs: Record<string, string>;
   text: string;
+  innerHtml?: string;
   children: ParsedElementNode[];
   location: SourceLocation;
 }
@@ -63,10 +64,16 @@ function convertElement(node: P5Node, file?: string): ParsedElementNode {
       children.push(convertElement(child, file));
     }
   }
+  const tag = (node.tagName ?? node.nodeName).toLowerCase();
+  const innerHtml =
+    tag === "h6-graphic"
+      ? parse5.serialize(node as unknown as parse5.DefaultTreeAdapterMap["element"])
+      : undefined;
   return {
-    tag: (node.tagName ?? node.nodeName).toLowerCase(),
+    tag,
     attrs,
     text: text.trim(),
+    ...(innerHtml !== undefined ? { innerHtml } : {}),
     children,
     location: toLocation(node, file)
   };
@@ -140,10 +147,12 @@ export function parseDomElement(rootEl: Element): ParsedDocument {
         children.push(convertDom(child as Element));
       }
     }
+    const tag = el.tagName.toLowerCase();
     return {
-      tag: el.tagName.toLowerCase(),
+      tag,
       attrs,
       text: text.trim(),
+      ...(tag === "h6-graphic" ? { innerHtml: el.innerHTML } : {}),
       children,
       location: { line: 1, column: 1 }
     };

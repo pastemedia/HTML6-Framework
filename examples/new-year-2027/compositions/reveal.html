@@ -1,0 +1,31 @@
+<!-- Composable Beat 2: Midnight Impact & Reveal (uses {{year}}, {{headline}}, {{accent}}) -->
+<h6-scene id="scene-reveal" duration="3.5s" weather="dust" grade="vibrant">
+  <h6-layer kind="world">
+    <h6-matte id="sky-2" src="asset:sky-matte@1" depth="-18" width="36" height="20" parallax="0.28"></h6-matte>
+    <h6-world id="plaza-2" src="asset:village@1"></h6-world>
+    <h6-prop id="stage-crate-l" src="asset:crate@1" position="-2.4 0 0.4" rotation="0 24 0"></h6-prop>
+    <h6-prop id="stage-crate-r" src="asset:crate@1" position="2.4 0 -0.3" rotation="0 -28 0"></h6-prop>
+  </h6-layer>
+  <h6-light id="midnight-light" intensity="1.8" class="light-neon shadow-soft"></h6-light>
+  <h6-camera id="cam-reveal" position="0 2.0 5.4" look-at="0 1.9 -2.5" class="lens-35"></h6-camera>
+  <h6-timeline>
+    <h6-shot id="shot-reveal" camera="cam-reveal" start="0s" end="3.5s" class="move-orbit"></h6-shot>
+    <h6-keyframe target="cam-reveal" property="focalLength" at="0s" value="32" easing="cubic" bezier="0.2 0.8 0.2 1"></h6-keyframe>
+    <h6-keyframe target="cam-reveal" property="focalLength" at="3.5s" value="54"></h6-keyframe>
+    <h6-keyframe target="midnight-light" property="lightIntensity" at="0s" value="2.1"></h6-keyframe>
+    <h6-keyframe target="midnight-light" property="lightIntensity" at="1.2s" value="1.35"></h6-keyframe>
+
+    <h6-effect id="lb-2" type="letterbox" start="0s" end="3.5s" intensity="1"></h6-effect>
+    <h6-effect id="fx-fireworks-1" type="fireworks" start="0s" end="3.5s" intensity="1.45"></h6-effect>
+    <h6-effect id="fx-confetti-1" type="confetti" start="0.1s" end="3.5s" intensity="1.15"></h6-effect>
+    <h6-effect id="fx-flare-1" type="lens-flare" start="0s" end="3.5s" intensity="0.95" color="{{accent}}"></h6-effect>
+    <h6-effect id="fx-bloom-1" type="bloom" start="0s" end="3.5s" intensity="0.65"></h6-effect>
+    <h6-effect id="ring-impact" type="ring-burst" start="0s" end="1.1s" intensity="1.3" color="{{accent}}"></h6-effect>
+
+    <!-- Sandboxed HTML/CSS glass-card + top badge motion graphics -->
+    <h6-graphic id="reveal-badge" preset="badge" start="0.15s" end="3.35s" position="top-right" title="MIDNIGHT CELEBRATION" accent="{{accent}}"></h6-graphic>
+    <h6-graphic id="reveal-card" preset="glass-card" start="0.12s" end="3.35s" position="center" title="{{year}}" subtitle="{{headline}}" accent="{{accent}}"></h6-graphic>
+
+    <h6-sound id="sfx-2" src="asset:sfx-midnight-reveal@1" start="0s" end="3.5s" bus="effects" gain="0"></h6-sound>
+  </h6-timeline>
+</h6-scene>

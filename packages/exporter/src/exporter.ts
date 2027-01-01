@@ -33,7 +33,7 @@ export interface NodeExportOptions {
   filmHtmlPath: string;
   projectRoot?: string;
   lockfilePath?: string;
-  format: "png" | "mp4" | "webm";
+  format: "png" | "mp4" | "webm" | "mov";
   outputPath: string;
   framesDir?: string;
   startFrame?: number;
@@ -42,6 +42,10 @@ export interface NodeExportOptions {
   heightOverride?: number;
   includeAudio?: boolean;
   resume?: boolean;
+  /** Render with transparent alpha channel (VP9 yuva420p WebM, ProRes 4444 MOV, or RGBA PNG). */
+  transparent?: boolean;
+  /** Template variables injected into {{var}} expressions and <h6-var> defaults. */
+  variables?: Record<string, string>;
   /** Enable tiled rendering with overlap stitching for high-resolution / low-VRAM exports (Spec §7). */
   tiled?: boolean;
   tileSize?: number;
@@ -61,6 +65,7 @@ export interface NodeExportResult {
   framesRendered: number;
   resumedFromCheckpoint: number;
   audioMixed: boolean;
+  transparent: boolean;
   tiled: boolean;
   workers: number;
   probe?: MediaProbeResult;
@@ -101,6 +106,16 @@ function createLocalStylesheetResolver(baseDir: string): (href: string) => strin
   return (href: string) => {
     if (href.includes("..") || path.isAbsolute(href)) return undefined;
     const resolved = path.resolve(absBase, href);
+    if (!resolved.startsWith(absBase + path.sep)) return undefined;
+    return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
+  };
+}
+
+function createLocalIncludeResolver(baseDir: string): (src: string) => string | undefined {
+  const absBase = path.resolve(baseDir);
+  return (src: string) => {
+    if (src.includes("..") || path.isAbsolute(src)) return undefined;
+    const resolved = path.resolve(absBase, src);
     if (!resolved.startsWith(absBase + path.sep)) return undefined;
     return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
   };
@@ -148,7 +163,7 @@ function mimeForPath(filePath: string): string {
  * Resumable, deterministic headless Chrome WebGL2 + FFmpeg exporter.
  * Streams frames with backpressure, supports `.html6-checkpoint.json` recovery,
  * slices 48 kHz offline audio to `[startFrame, endFrame)`, supports tiled high-res export,
- * and verifies frame count & A/V sync via ffprobe.
+ * supports transparent VP9/ProRes alpha overlays, and verifies frame count & A/V sync via ffprobe.
  */
 export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeExportResult> {
   const startedAt = Date.now();
@@ -160,8 +175,11 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
   const compiled = compileHtml6(htmlSource, {
     file: absFilmPath,
     resolveStylesheet: createLocalStylesheetResolver(filmDir),
+    resolveInclude: createLocalIncludeResolver(filmDir),
     strict: true,
     offline: true,
+    ...(opts.variables ? { variables: opts.variables } : {}),
+    ...(opts.transparent !== undefined ? { transparent: opts.transparent } : {}),
     ...(opts.shorthand ? { shorthand: true } : {})
   });
   if (!compiled.ok || !compiled.ir) {
@@ -171,6 +189,7 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
   const ir = compiled.ir;
   if (opts.widthOverride) ir.film.width = opts.widthOverride;
   if (opts.heightOverride) ir.film.height = opts.heightOverride;
+  const isTransparent = Boolean(ir.film.transparent);
 
   const startFrame = Math.max(0, opts.startFrame ?? 0);
   const endFrame = Math.min(ir.film.totalFrames, opts.endFrame ?? ir.film.totalFrames);
@@ -402,7 +421,8 @@ window.__h6Dispose = () => {
           fps: ir.film.fps,
           outputPath: path.resolve(opts.outputPath),
           ...(tempAudioPath ? { audioWavPath: tempAudioPath } : {}),
-          inputFormat: "png"
+          inputFormat: "png",
+          transparent: isTransparent
         })
       : undefined;
 
@@ -564,6 +584,7 @@ window.__h6Dispose = () => {
         format: opts.format,
         outputPath: path.resolve(opts.outputPath),
         startFrame,
+        transparent: isTransparent,
         ...(tempAudioPath ? { audioWavPath: tempAudioPath } : {})
       });
       probe = await probeMediaFile(path.resolve(opts.outputPath));
@@ -595,6 +616,7 @@ window.__h6Dispose = () => {
     framesRendered,
     resumedFromCheckpoint,
     audioMixed,
+    transparent: isTransparent,
     tiled: useTiled,
     workers: workerCount,
     ...(probe ? { probe } : {}),

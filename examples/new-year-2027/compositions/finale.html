@@ -1,0 +1,25 @@
+<!-- Composable Beat 3: Open Character Drop-Zone Finale (uses {{headline}}, {{subWish}}, {{accent}}) -->
+<h6-scene id="scene-finale" duration="3.0s" weather="dust" grade="warm">
+  <h6-layer kind="world">
+    <h6-matte id="sky-3" src="asset:sky-matte@1" depth="-18" width="36" height="20" parallax="0.24"></h6-matte>
+    <h6-world id="plaza-3" src="asset:village@1"></h6-world>
+    <h6-prop id="finale-crate-l" src="asset:crate@1" position="-2.4 0 0.4" rotation="0 24 0"></h6-prop>
+    <h6-prop id="finale-crate-r" src="asset:crate@1" position="2.4 0 -0.3" rotation="0 -28 0"></h6-prop>
+  </h6-layer>
+  <h6-light id="golden-finale" intensity="1.45" class="light-golden-hour shadow-soft"></h6-light>
+  <h6-camera id="cam-finale" position="0 1.8 5.2" look-at="0 1.6 -2.0" class="lens-40"></h6-camera>
+  <h6-timeline>
+    <h6-shot id="shot-finale" camera="cam-finale" start="0s" end="3.0s" class="move-crane-up"></h6-shot>
+    <h6-effect id="lb-3" type="letterbox" start="0s" end="3.0s" intensity="1"></h6-effect>
+    <h6-effect id="fx-fireworks-2" type="fireworks" start="0s" end="3.0s" intensity="1.6"></h6-effect>
+    <h6-effect id="fx-confetti-2" type="confetti" start="0s" end="3.0s" intensity="1.25"></h6-effect>
+    <h6-effect id="fx-flare-2" type="lens-flare" start="0s" end="3.0s" intensity="0.8" color="{{accent}}"></h6-effect>
+    <h6-effect id="fx-bloom-2" type="bloom" start="0s" end="3.0s" intensity="0.55"></h6-effect>
+
+    <!-- Top-aligned glass card + bottom-left lower-third leave center foreground completely open for user's character -->
+    <h6-graphic id="finale-header" preset="glass-card" start="0.1s" end="2.9s" position="top" title="{{headline}}" subtitle="{{subWish}}" lang="hi" accent="{{accent}}"></h6-graphic>
+    <h6-graphic id="finale-lower" preset="lower-third" start="0.35s" end="2.85s" position="bottom-left" title="OPEN STAGE TEMPLATE" subtitle="DROP YOUR CHARACTER IN FOREGROUND" accent="{{accent}}"></h6-graphic>
+
+    <h6-sound id="sfx-3" src="asset:sfx-finale-fireworks@1" start="0s" end="3.0s" bus="effects" gain="0"></h6-sound>
+  </h6-timeline>
+</h6-scene>

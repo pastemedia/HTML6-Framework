@@ -2,6 +2,7 @@ import type { SceneIR, Vec3 } from "@omega/html6-ir";
 import type { EvaluatedFrameState } from "@omega/html6-timeline";
 import { solveCameraPose } from "@omega/html6-camera";
 import {
+  drawGraphicsToCanvas2D,
   drawOverlaysToCanvas2D,
   type CompositionGuideMode
 } from "@omega/html6-compositor";
@@ -28,6 +29,7 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
   private width = 1280;
   private height = 720;
   private currentFrame = 0;
+  private transparent = false;
   private aovMode: AovRenderMode = "beauty";
   private guideMode: CompositionGuideMode = "none";
 
@@ -48,6 +50,7 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
     this.width = options.width;
     this.height = options.height;
     this.theme = options.theme;
+    this.transparent = Boolean(options.transparent);
     const target = options.canvas ?? document.createElement("canvas");
     target.width = options.width;
     target.height = options.height;
@@ -164,10 +167,14 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
     const vfovRad = (pose.vfovDeg * Math.PI) / 180;
     const focalPx = (this.height / 2) / Math.tan(vfovRad / 2);
 
+    const isTransparent = this.transparent || Boolean(ir.film.transparent);
+
     // Sky & ground backdrop
     if (this.aovMode === "depth" || this.aovMode === "objectId" || this.aovMode === "alpha") {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, this.width, this.height);
+    } else if (isTransparent) {
+      ctx.clearRect(0, 0, this.width, this.height);
     } else {
       const horizonY = Math.round(this.height * (0.48 - fwd[1] * 0.6));
       const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizonY));
@@ -252,11 +259,19 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
         height: this.height,
         theme,
         subtitles: state.activeSubtitles,
+        effects: state.activeEffects,
+        sceneLocalFrame: state.sceneLocalFrame,
+        fps: ir.film.fps.num / ir.film.fps.den,
+        sceneSeed: state.seed,
         colorGrade: state.colorGrade,
         guides: this.guideMode,
+        transparent: isTransparent,
         frameSeed: state.seed + state.frame * 31,
         letterbox: state.activeSubtitles.some((s) => s.position === "cinema")
       });
+      if (state.activeGraphics.length > 0) {
+        await drawGraphicsToCanvas2D(ctx, state.activeGraphics, this.width, this.height);
+      }
     }
   }
 

@@ -7,6 +7,7 @@ import {
   type ColorGradePreset,
   type DialogueIR,
   type EffectIR,
+  type GraphicIR,
   type KeyframeIR,
   type KeyframeProperty,
   type LoopMode,
@@ -74,6 +75,13 @@ export interface ActiveSubtitleState {
   position: "bottom" | "top" | "cinema";
 }
 
+export interface ActiveGraphicState {
+  graphic: GraphicIR;
+  progress: number; // [0..1]
+  elapsedSeconds: number;
+  durationSeconds: number;
+}
+
 export interface EvaluatedFrameState {
   frame: number;
   timeSeconds: number;
@@ -88,6 +96,7 @@ export interface EvaluatedFrameState {
   activeDialogues: DialogueIR[];
   activeSubtitles: ActiveSubtitleState[];
   activeEffects: EffectIR[];
+  activeGraphics: ActiveGraphicState[];
   weather: WeatherType;
   colorGrade: ColorGradePreset;
   fogDensity?: number;
@@ -419,6 +428,19 @@ export function evaluateSceneAtLocalFrame(
     isFrameInRange(sceneLocalFrame, ef.startFrame, ef.endFrame)
   );
 
+  const activeGraphics: ActiveGraphicState[] = (scene.graphics ?? [])
+    .filter((g) => isFrameInRange(sceneLocalFrame, g.startFrame, g.endFrame))
+    .map((g) => {
+      const span = Math.max(1, g.endFrame - g.startFrame);
+      const local = sceneLocalFrame - g.startFrame;
+      return {
+        graphic: g,
+        progress: span <= 1 ? 0 : local / (span - 1),
+        elapsedSeconds: frameToSeconds(local, fps),
+        durationSeconds: frameToSeconds(span, fps)
+      };
+    });
+
   const fogRaw = scene.styles["--h6-fog-density"] ?? ir.film.styles?.["--h6-fog-density"];
   const fogDensity = fogRaw !== undefined ? Number(fogRaw) : undefined;
 
@@ -436,6 +458,7 @@ export function evaluateSceneAtLocalFrame(
     activeDialogues,
     activeSubtitles,
     activeEffects,
+    activeGraphics,
     weather: scene.weather ?? "clear",
     colorGrade: scene.colorGrade ?? "none",
     ...(fogDensity !== undefined && Number.isFinite(fogDensity) ? { fogDensity } : {}),

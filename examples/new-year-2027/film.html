@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>New Year 2027 — Composable Scene, Motion Graphics, VFX &amp; SFX (Omega HTML6)</title>
+  <style>
+    /* Editable design tokens */
+    h6-film { --h6-fog-density: 0.012; }
+    #scene-reveal > h6-light#midnight-light { --h6-shadow-softness: 0.85; }
+  </style>
+</head>
+<body>
+<!-- Independent framework: Omega HTML6 (@omega/html6) — not a browser standard.
+     Character-free, music-free, voice-free modular template.
+     Override variables at render time with: html6 render film.html --var year=2028 --var accent=#38bdf8 -->
+<h6-film id="new-year-2027-scene-vfx" fps="24" width="1280" height="720" seed="2027" class="theme-anime quality-high">
+  <h6-var name="prevYear" value="2026"></h6-var>
+  <h6-var name="year" value="2027"></h6-var>
+  <h6-var name="accent" value="#ffd166"></h6-var>
+  <h6-var name="headline" value="HAPPY NEW YEAR 2027"></h6-var>
+  <h6-var name="subWish" value="नव वर्ष 2027 की हार्दिक शुभकामनाएँ"></h6-var>
+
+  <h6-include src="compositions/countdown.html"></h6-include>
+  <h6-transition type="crossfade" duration="0.5s"></h6-transition>
+  <h6-include src="compositions/reveal.html"></h6-include>
+  <h6-transition type="crossfade" duration="0.5s"></h6-transition>
+  <h6-include src="compositions/finale.html"></h6-include>
+</h6-film>
+</body>
+</html>

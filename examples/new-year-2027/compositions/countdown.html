@@ -1,0 +1,31 @@
+<!-- Composable Beat 1: Midnight Countdown (uses {{prevYear}}, {{year}}, {{accent}}) -->
+<h6-scene id="scene-countdown" duration="3.5s" weather="snow" grade="cool">
+  <h6-layer kind="world">
+    <h6-matte id="sky-1" src="asset:sky-matte@1" depth="-18" width="36" height="20" parallax="0.24"></h6-matte>
+    <h6-world id="plaza-1" src="asset:village@1"></h6-world>
+    <h6-prop id="lantern-crate-l" src="asset:crate@1" position="-2.4 2.8 0.4" rotation="0 24 0" physics="dynamic" mass="1.0" restitution="0.72" ground-y="0"></h6-prop>
+    <h6-prop id="lantern-crate-r" src="asset:crate@1" position="2.4 3.4 -0.3" rotation="0 -28 0" physics="dynamic" mass="1.1" restitution="0.68" ground-y="0"></h6-prop>
+  </h6-layer>
+  <h6-light id="twilight-key" intensity="0.95" class="light-moonlight shadow-soft"></h6-light>
+  <h6-camera id="cam-push" position="0 1.8 6.8" look-at="0 1.5 -3.0" class="lens-24"></h6-camera>
+  <h6-timeline>
+    <h6-shot id="shot-countdown" camera="cam-push" start="0s" end="3.5s" class="move-dolly-in"></h6-shot>
+    <h6-keyframe target="cam-push" property="focalLength" at="0s" value="24" easing="cubic" bezier="0.4 0 0.2 1"></h6-keyframe>
+    <h6-keyframe target="cam-push" property="focalLength" at="3.5s" value="46"></h6-keyframe>
+    <h6-keyframe target="twilight-key" property="lightIntensity" at="0s" value="0.85"></h6-keyframe>
+    <h6-keyframe target="twilight-key" property="lightIntensity" at="3.5s" value="1.55"></h6-keyframe>
+
+    <h6-effect id="lb-1" type="letterbox" start="0s" end="3.5s" intensity="1"></h6-effect>
+    <h6-effect id="ring-3" type="ring-burst" start="0.2s" end="1.15s" intensity="0.9" color="#38bdf8"></h6-effect>
+    <h6-effect id="ring-2" type="ring-burst" start="1.2s" end="2.15s" intensity="1.0" color="#a78bfa"></h6-effect>
+    <h6-effect id="ring-1" type="ring-burst" start="2.2s" end="3.45s" intensity="1.2" color="{{accent}}"></h6-effect>
+
+    <!-- Declarative HTML/CSS/SVG countdown HUD layers -->
+    <h6-graphic id="hud-badge" preset="badge" start="0.1s" end="3.45s" position="top-left" title="{{prevYear}} -> {{year}} COUNTDOWN" accent="#38bdf8"></h6-graphic>
+    <h6-graphic id="hud-3" preset="countdown-hud" start="0.2s" end="1.18s" position="center" title="3" subtitle="{{prevYear}} FINALE" accent="#38bdf8"></h6-graphic>
+    <h6-graphic id="hud-2" preset="countdown-hud" start="1.2s" end="2.18s" position="center" title="2" subtitle="GET READY" accent="#a78bfa"></h6-graphic>
+    <h6-graphic id="hud-1" preset="countdown-hud" start="2.2s" end="3.45s" position="center" title="1" subtitle="MIDNIGHT" accent="{{accent}}"></h6-graphic>
+
+    <h6-sound id="sfx-1" src="asset:sfx-countdown@1" start="0s" end="3.5s" bus="effects" gain="0"></h6-sound>
+  </h6-timeline>
+</h6-scene>

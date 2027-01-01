@@ -1,4 +1,4 @@
-import type { ColorGradePreset } from "@omega/html6-ir";
+import type { ColorGradePreset, EffectIR } from "@omega/html6-ir";
 import type { ThemePack } from "@omega/html6-themes";
 
 export interface OverlaySubtitleItem {
@@ -14,6 +14,10 @@ export interface OverlayDrawOptions {
   height: number;
   theme: ThemePack;
   subtitles: readonly OverlaySubtitleItem[];
+  effects?: readonly EffectIR[];
+  sceneLocalFrame?: number;
+  fps?: number;
+  sceneSeed?: number;
   vignetteIntensity?: number;
   bloomIntensity?: number;
   grainIntensity?: number;
@@ -21,6 +25,7 @@ export interface OverlayDrawOptions {
   guides?: CompositionGuideMode;
   fadeBlackAlpha?: number;
   letterbox?: boolean;
+  transparent?: boolean;
   frameSeed?: number;
 }
 
@@ -40,6 +45,21 @@ function fontForLang(lang: string): string {
 
 export function sanitizeSubtitleForCanvas(text: string): string {
   return text.replace(/<[^>]*>/g, "").replace(/[\u0000-\u001F\u007F]/g, "").trim();
+}
+
+function mulberry32(seed: number): () => number {
+  let s = (seed ^ 0x9e3779b9) >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), s | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function easeOutCubic(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return 1 - Math.pow(1 - t, 3);
 }
 
 function applyColorGradeOverlay(ctx: CanvasRenderingContext2D, width: number, height: number, grade: ColorGradePreset): void {
@@ -66,9 +86,322 @@ function applyColorGradeOverlay(ctx: CanvasRenderingContext2D, width: number, he
     ctx.fillRect(0, 0, width, height);
   } else if (grade === "vibrant") {
     ctx.globalCompositeOperation = "overlay";
-    ctx.fillStyle = "rgba(255, 120, 170, 0.12)";
+    ctx.fillStyle = "rgba(255, 120, 170, 0.14)";
     ctx.fillRect(0, 0, width, height);
   }
+  ctx.restore();
+}
+
+/**
+ * Deterministic multi-burst aerial fireworks VFX (additive screen/lighter glow, rising comet
+ * rockets, multi-ring radial peony bursts with ballistic gravity & crackle glints).
+ */
+function drawFireworksVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  seed: number
+): void {
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / fps);
+  const durSec = Math.max(0.5, (effect.endFrame - effect.startFrame) / fps);
+  const intensity = Math.max(0.2, Math.min(2.0, effect.intensity));
+  const burstCount = Math.max(5, Math.round(durSec * 1.65 * intensity));
+  const rand = mulberry32(seed + 4109);
+
+  const palettes: Array<[string, string, string]> = [
+    ["#fff3b0", "#ffd166", "#ff8c42"],
+    ["#ffe5f1", "#ff4d94", "#c9184a"],
+    ["#e0f7ff", "#38bdf8", "#6366f1"],
+    ["#ecfdf5", "#34d399", "#059669"],
+    ["#fff1e6", "#fb7185", "#f59e0b"]
+  ];
+
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  for (let b = 0; b < burstCount; b++) {
+    const launchTime = (b / burstCount) * Math.max(0.2, durSec - 1.2) + rand() * 0.35;
+    const riseDur = 0.42 + rand() * 0.22;
+    const burstTime = launchTime + riseDur;
+    const burstLife = 1.65 + rand() * 0.55;
+    const bx = width * (0.14 + rand() * 0.72);
+    const by = height * (0.16 + rand() * 0.32);
+    const radiusScale = Math.min(width, height) * (0.15 + rand() * 0.14) * Math.sqrt(intensity);
+    const pal = palettes[b % palettes.length]!;
+    const sparkCount = 42 + Math.floor(rand() * 24);
+    const burstSeed = seed + b * 997;
+
+    // 1. Rising rocket comet trail
+    if (elapsedSec >= launchTime && elapsedSec < burstTime) {
+      const u = (elapsedSec - launchTime) / riseDur;
+      const eased = 1 - Math.pow(1 - u, 2);
+      const rx = bx + Math.sin(u * Math.PI * 2 + b) * 6;
+      const ry = height * 0.88 + (by - height * 0.88) * eased;
+      const prevRy = height * 0.88 + (by - height * 0.88) * Math.max(0, eased - 0.14);
+
+      const trailGrad = ctx.createLinearGradient(rx, prevRy, rx, ry);
+      trailGrad.addColorStop(0, "rgba(255,220,150,0)");
+      trailGrad.addColorStop(1, "rgba(255,245,200,0.95)");
+      ctx.strokeStyle = trailGrad;
+      ctx.lineWidth = Math.max(2, width * 0.0028);
+      ctx.beginPath();
+      ctx.moveTo(rx, prevRy);
+      ctx.lineTo(rx, ry);
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(rx, ry, Math.max(2.5, width * 0.0032), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2. Aerial peony burst + radial trails + gravity drop + crackle glints
+    if (elapsedSec >= burstTime && elapsedSec <= burstTime + burstLife) {
+      const dt = elapsedSec - burstTime;
+      const t = dt / burstLife;
+      const alpha = Math.pow(1 - t, 1.35);
+
+      // Initial bright flash halo illuminating the sky
+      if (t < 0.35) {
+        const flashA = (1 - t / 0.35) * 0.42;
+        const flashR = radiusScale * (0.45 + t * 1.6);
+        const halo = ctx.createRadialGradient(bx, by, 0, bx, by, flashR);
+        halo.addColorStop(0, `rgba(255, 252, 235, ${flashA.toFixed(3)})`);
+        halo.addColorStop(0.35, `${pal[1]}55`);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(bx, by, flashR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const sr = mulberry32(burstSeed);
+      for (let s = 0; s < sparkCount; s++) {
+        const angle = (s / sparkCount) * Math.PI * 2 + (sr() - 0.5) * 0.14;
+        const ring = s % 3 === 0 ? 0.58 : 1.0;
+        const speed = (0.55 + sr() * 0.55) * radiusScale * ring;
+        const drag = 1 - Math.exp(-dt * 2.5);
+        const prevDrag = 1 - Math.exp(-Math.max(0, dt - 0.085) * 2.5);
+        const gravity = height * 0.11;
+
+        const sx = bx + Math.cos(angle) * speed * drag;
+        const sy = by + Math.sin(angle) * speed * drag + 0.5 * gravity * dt * dt;
+        const px = bx + Math.cos(angle) * speed * prevDrag;
+        const py = by + Math.sin(angle) * speed * prevDrag + 0.5 * gravity * Math.max(0, dt - 0.085) ** 2;
+
+        // Shimmer flicker near tail
+        const twinkle = t > 0.45 ? 0.55 + 0.45 * Math.sin(elapsedSec * 32 + s * 2.7) : 1.0;
+        const sparkAlpha = Math.max(0, Math.min(1, alpha * twinkle));
+
+        ctx.strokeStyle = s % 4 === 0 ? pal[0] : s % 2 === 0 ? pal[1] : pal[2];
+        ctx.globalAlpha = sparkAlpha * 0.85;
+        ctx.lineWidth = Math.max(1.4, width * 0.0022 * (1 - t * 0.5));
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(sx, sy);
+        ctx.stroke();
+
+        ctx.fillStyle = pal[0];
+        ctx.globalAlpha = sparkAlpha;
+        ctx.beginPath();
+        ctx.arc(sx, sy, Math.max(1.6, width * 0.0024 * (1 - t * 0.45)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Deterministic spinning festive confetti ribbons & golden bokeh particles.
+ */
+function drawConfettiVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  seed: number
+): void {
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / fps);
+  const intensity = Math.max(0.2, Math.min(2.0, effect.intensity));
+  const count = Math.round(95 * intensity);
+  const rand = mulberry32(seed + 8821);
+  const colors = ["#ffd166", "#ff4d94", "#38bdf8", "#a78bfa", "#34d399", "#fff3b0"];
+
+  ctx.save();
+  for (let i = 0; i < count; i++) {
+    const x0 = rand() * width;
+    const y0 = rand() * height;
+    const fallSpeed = height * (0.14 + rand() * 0.16);
+    const swayAmp = width * (0.015 + rand() * 0.025);
+    const swayFreq = 1.2 + rand() * 2.4;
+    const phase = rand() * Math.PI * 2;
+    const spinSpeed = 3.0 + rand() * 5.0;
+    const rw = Math.max(5, width * (0.0055 + rand() * 0.005));
+    const rh = rw * (0.45 + rand() * 0.35);
+
+    const x = (x0 + Math.sin(elapsedSec * swayFreq + phase) * swayAmp + width) % width;
+    const y = (y0 + elapsedSec * fallSpeed) % (height + 40) - 20;
+    const rot = elapsedSec * spinSpeed + phase;
+    const flip = Math.cos(elapsedSec * spinSpeed * 1.3 + phase);
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.scale(1, Math.max(0.2, Math.abs(flip)));
+    ctx.fillStyle = colors[i % colors.length]!;
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/**
+ * Anamorphic horizontal cinema lens flare & hexagonal bokeh ghosts.
+ */
+function drawLensFlareVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number
+): void {
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / fps);
+  const intensity = Math.max(0.1, Math.min(2.0, effect.intensity));
+  const fx = width * (0.5 + Math.sin(elapsedSec * 0.45) * 0.18);
+  const fy = height * (0.28 + Math.cos(elapsedSec * 0.35) * 0.05);
+  const accent = typeof effect.params.color === "string" ? effect.params.color : "#ffd166";
+
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+
+  // Horizontal anamorphic streak
+  const streakW = width * 0.85;
+  const streakH = Math.max(8, height * 0.025);
+  const sGrad = ctx.createLinearGradient(fx - streakW / 2, fy, fx + streakW / 2, fy);
+  sGrad.addColorStop(0, "rgba(255,255,255,0)");
+  sGrad.addColorStop(0.42, `${accent}33`);
+  sGrad.addColorStop(0.5, `rgba(255,255,255,${Math.min(0.65, 0.38 * intensity).toFixed(3)})`);
+  sGrad.addColorStop(0.58, `${accent}33`);
+  sGrad.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = sGrad;
+  ctx.fillRect(fx - streakW / 2, fy - streakH / 2, streakW, streakH);
+
+  // Core sunburst + subtle bokeh ghosts along axis through frame center
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  for (const ghost of [
+    { t: 0.0, r: height * 0.14, a: 0.25 * intensity },
+    { t: -0.45, r: height * 0.06, a: 0.14 * intensity },
+    { t: -1.1, r: height * 0.09, a: 0.1 * intensity }
+  ]) {
+    const gx = cx + (fx - cx) * ghost.t;
+    const gy = cy + (fy - cy) * ghost.t;
+    const rad = ctx.createRadialGradient(gx, gy, 0, gx, gy, ghost.r);
+    rad.addColorStop(0, `rgba(255, 244, 214, ${Math.min(0.5, ghost.a).toFixed(3)})`);
+    rad.addColorStop(1, "rgba(255, 244, 214, 0)");
+    ctx.fillStyle = rad;
+    ctx.beginPath();
+    ctx.arc(gx, gy, ghost.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Broadcast-grade kinetic motion graphics title card with eased slide-in, glowing typography,
+ * animated expanding accent rule, corner framing ticks, and staggered subtext reveal.
+ */
+function drawKineticTitleVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number
+): void {
+  const headline = sanitizeSubtitleForCanvas(String(effect.params.text ?? ""));
+  const subtext = sanitizeSubtitleForCanvas(String(effect.params.subtext ?? ""));
+  if (!headline && !subtext) return;
+
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / fps);
+  const totalSec = Math.max(0.4, (effect.endFrame - effect.startFrame) / fps);
+  const inT = easeOutCubic(elapsedSec / Math.min(0.55, totalSec * 0.35));
+  const outT =
+    elapsedSec > totalSec - 0.45
+      ? 1 - easeOutCubic((elapsedSec - (totalSec - 0.45)) / 0.45)
+      : 1;
+  const alpha = Math.max(0, Math.min(1, inT * outT));
+  if (alpha < 0.01) return;
+
+  const accent = typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "#ffd166";
+  const lang = typeof effect.params.lang === "string" ? effect.params.lang : "en";
+  const pos = String(effect.params.position ?? "center");
+  const baseY =
+    pos === "top" ? height * 0.24 : pos === "bottom" ? height * 0.77 : height * 0.5;
+  const slideY = (1 - inT) * height * 0.045;
+  const scale = 0.94 + inT * 0.06;
+
+  const titleSize = Math.round(height * (headline.length <= 6 ? 0.145 : 0.078));
+  const subSize = Math.round(height * 0.034);
+  const ruleW = Math.min(width * 0.52, Math.max(width * 0.18, headline.length * titleSize * 0.48)) * inT;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(width / 2, baseY + slideY);
+  ctx.scale(scale, scale);
+
+  // Subtle dark glass backing band for crisp contrast over bright fireworks
+  const panelW = Math.min(width * 0.86, Math.max(ruleW + width * 0.12, width * 0.42));
+  const panelH = titleSize * 1.55 + (subtext ? subSize * 1.9 : 0) + 28;
+  const bgGrad = ctx.createLinearGradient(-panelW / 2, 0, panelW / 2, 0);
+  bgGrad.addColorStop(0, "rgba(8, 12, 22, 0)");
+  bgGrad.addColorStop(0.18, "rgba(8, 12, 22, 0.56)");
+  bgGrad.addColorStop(0.82, "rgba(8, 12, 22, 0.56)");
+  bgGrad.addColorStop(1, "rgba(8, 12, 22, 0)");
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(-panelW / 2, -panelH / 2, panelW, panelH);
+
+  // Animated top & bottom accent lines
+  const lineGrad = ctx.createLinearGradient(-ruleW / 2, 0, ruleW / 2, 0);
+  lineGrad.addColorStop(0, "rgba(255,255,255,0)");
+  lineGrad.addColorStop(0.5, accent);
+  lineGrad.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = lineGrad;
+  ctx.fillRect(-ruleW / 2, -panelH / 2 + 8, ruleW, 2.5);
+  ctx.fillRect(-ruleW / 2, panelH / 2 - 10, ruleW, 2.5);
+
+  // Glowing headline
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  if (headline) {
+    ctx.font = `800 ${titleSize}px ${fontForLang(lang)}`;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = Math.round(titleSize * 0.35);
+    ctx.fillStyle = "#ffffff";
+    const headlineY = subtext ? -subSize * 0.72 : 0;
+    ctx.fillText(headline, 0, headlineY, width * 0.84);
+  }
+
+  // Staggered subtext reveal
+  if (subtext) {
+    const subIn = easeOutCubic(Math.max(0, elapsedSec - 0.16) / 0.45);
+    ctx.globalAlpha = alpha * subIn;
+    ctx.shadowColor = "rgba(0,0,0,0.85)";
+    ctx.shadowBlur = 8;
+    ctx.font = `600 ${subSize}px ${fontForLang(lang)}`;
+    ctx.fillStyle = accent;
+    ctx.fillText(subtext, 0, titleSize * 0.56, width * 0.82);
+  }
+
   ctx.restore();
 }
 
@@ -80,16 +413,9 @@ function applyDeterministicFilmGrain(
   seed: number
 ): void {
   if (intensity <= 0.005) return;
-  // Sparse deterministic grain specks so performance stays fast even in software canvas
   ctx.save();
-  const count = Math.min(4000, Math.round((width * height) / 280 * intensity));
-  let s = (seed ^ 0x9e3779b9) >>> 0;
-  const rand = () => {
-    s = (s + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(s ^ (s >>> 15), s | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const count = Math.min(4000, Math.round(((width * height) / 280) * intensity));
+  const rand = mulberry32(seed);
   const alpha = Math.min(0.28, intensity * 0.9);
   for (let i = 0; i < count; i++) {
     const x = Math.floor(rand() * width);
@@ -125,7 +451,6 @@ function drawCompositionGuides(
       ctx.stroke();
     }
   } else if (mode === "safe") {
-    // 90% Action Safe & 80% Title Safe broadcast boxes
     const ax = width * 0.05;
     const ay = height * 0.05;
     ctx.strokeRect(ax, ay, width * 0.9, height * 0.9);
@@ -138,50 +463,131 @@ function drawCompositionGuides(
 }
 
 /**
- * Draws post-tonemap 2D overlays (color grading, bloom glow, deterministic film grain,
- * vignette, cinema letterbox, composition guides, transitions, and sanitized multi-script subtitles).
+ * Expanding geometric shockwave rings & radial light rays for HyperFrames-style beat impacts.
+ */
+function drawRingBurstVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number
+): void {
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / fps);
+  const totalSec = Math.max(0.3, (effect.endFrame - effect.startFrame) / fps);
+  const t = Math.min(1, elapsedSec / Math.min(1.1, totalSec));
+  if (t >= 1) return;
+
+  const eased = easeOutCubic(t);
+  const alpha = Math.pow(1 - t, 1.45) * Math.min(1.2, effect.intensity);
+  const accent = typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "#ffd166";
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const maxR = Math.min(width, height) * 0.48;
+
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+
+  // Primary & secondary concentric shockwave rings
+  for (const [delay, lineW, scale] of [
+    [0, 5.5, 1.0],
+    [0.09, 2.5, 0.78]
+  ] as const) {
+    const rt = Math.max(0, Math.min(1, (t - delay) / (1 - delay)));
+    if (rt <= 0) continue;
+    const re = easeOutCubic(rt);
+    const r = maxR * (0.08 + re * 0.92) * scale;
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = Math.max(0, (1 - rt) * alpha * 0.9);
+    ctx.lineWidth = Math.max(1, lineW * (1 - rt * 0.6));
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // 16 crisp radial motion-graphics ticks expanding outward
+  const rayCount = 16;
+  ctx.strokeStyle = "#ffffff";
+  ctx.globalAlpha = alpha * 0.7;
+  ctx.lineWidth = 2;
+  for (let i = 0; i < rayCount; i++) {
+    const a = (i / rayCount) * Math.PI * 2;
+    const r0 = maxR * (0.14 + eased * 0.68);
+    const r1 = r0 + maxR * 0.12 * (1 - eased * 0.65);
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws post-tonemap 2D VFX, motion graphics, and overlays (fireworks, confetti, lens flares,
+ * shockwave ring-bursts, color grading, bloom glow, deterministic film grain, vignette,
+ * cinema letterbox, kinetic titles, composition guides, transitions, and sanitized subtitles).
  */
 export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: OverlayDrawOptions): void {
   const { width, height, theme } = opts;
+  const localFrame = opts.sceneLocalFrame ?? 0;
+  const fps = opts.fps ?? 24;
+  const baseSeed = opts.sceneSeed ?? opts.frameSeed ?? 42;
+  const activeEffects = opts.effects ?? [];
 
-  // Color grading pass
-  if (opts.colorGrade && opts.colorGrade !== "none") {
-    applyColorGradeOverlay(ctx, width, height, opts.colorGrade);
+  // 1. Aerial VFX passes (before color grade/letterbox so they integrate into the cinema frame)
+  for (const eff of activeEffects) {
+    if (eff.type === "fireworks") {
+      drawFireworksVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (eff.type === "confetti") {
+      drawConfettiVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (eff.type === "lens-flare") {
+      drawLensFlareVfx(ctx, width, height, eff, localFrame, fps);
+    } else if (eff.type === "ring-burst") {
+      drawRingBurstVfx(ctx, width, height, eff, localFrame, fps);
+    }
   }
 
-  // Soft highlight bloom glow
-  const bloom = opts.bloomIntensity ?? 0;
-  if (bloom > 0.05) {
-    ctx.save();
-    ctx.globalCompositeOperation = "screen";
-    const grad = ctx.createRadialGradient(width * 0.5, height * 0.35, 0, width * 0.5, height * 0.35, width * 0.65);
-    grad.addColorStop(0, `rgba(255, 240, 210, ${Math.min(0.28, bloom * 0.32).toFixed(3)})`);
-    grad.addColorStop(1, "rgba(255, 240, 210, 0)");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-    ctx.restore();
+  // 2-5. Full-frame color grading, bloom, vignette, and grain (skip on transparent alpha exports so background stays alpha=0)
+  if (!opts.transparent) {
+    // 2. Color grading pass
+    if (opts.colorGrade && opts.colorGrade !== "none") {
+      applyColorGradeOverlay(ctx, width, height, opts.colorGrade);
+    }
+
+    // 3. Soft highlight bloom glow
+    const bloom = opts.bloomIntensity ?? 0;
+    if (bloom > 0.05) {
+      ctx.save();
+      ctx.globalCompositeOperation = "screen";
+      const grad = ctx.createRadialGradient(width * 0.5, height * 0.35, 0, width * 0.5, height * 0.35, width * 0.65);
+      grad.addColorStop(0, `rgba(255, 240, 210, ${Math.min(0.28, bloom * 0.32).toFixed(3)})`);
+      grad.addColorStop(1, "rgba(255, 240, 210, 0)");
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
+
+    // 4. Vignette
+    const vignette = opts.vignetteIntensity ?? theme.postDefaults.vignette;
+    if (vignette > 0.01) {
+      const cx = width / 2;
+      const cy = height / 2;
+      const outerR = Math.hypot(cx, cy);
+      const grad = ctx.createRadialGradient(cx, cy, outerR * 0.45, cx, cy, outerR);
+      grad.addColorStop(0, "rgba(0,0,0,0)");
+      grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, vignette).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 5. Deterministic film grain
+    const grain = opts.grainIntensity ?? theme.postDefaults.grain;
+    if (grain > 0.01) {
+      applyDeterministicFilmGrain(ctx, width, height, grain, opts.frameSeed ?? 42);
+    }
   }
 
-  // Vignette
-  const vignette = opts.vignetteIntensity ?? theme.postDefaults.vignette;
-  if (vignette > 0.01) {
-    const cx = width / 2;
-    const cy = height / 2;
-    const outerR = Math.hypot(cx, cy);
-    const grad = ctx.createRadialGradient(cx, cy, outerR * 0.45, cx, cy, outerR);
-    grad.addColorStop(0, "rgba(0,0,0,0)");
-    grad.addColorStop(1, `rgba(0,0,0,${Math.min(0.85, vignette).toFixed(3)})`);
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  // Deterministic film grain
-  const grain = opts.grainIntensity ?? theme.postDefaults.grain;
-  if (grain > 0.01) {
-    applyDeterministicFilmGrain(ctx, width, height, grain, opts.frameSeed ?? 42);
-  }
-
-  // Optional cinema letterbox bars
+  // 6. Optional cinema letterbox bars
   if (opts.letterbox) {
     const barH = Math.round(height * 0.09);
     ctx.fillStyle = "#000000";
@@ -189,7 +595,14 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
     ctx.fillRect(0, height - barH, width, barH);
   }
 
-  // Subtitles
+  // 7. Kinetic motion-graphics titles
+  for (const eff of activeEffects) {
+    if (eff.type === "title") {
+      drawKineticTitleVfx(ctx, width, height, eff, localFrame, fps);
+    }
+  }
+
+  // 8. Subtitles
   for (const sub of opts.subtitles) {
     const safeText = sanitizeSubtitleForCanvas(sub.text);
     if (!safeText) continue;
@@ -226,12 +639,12 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
     ctx.restore();
   }
 
-  // Optional director composition guides (preview/inspection)
+  // 9. Optional director composition guides
   if (opts.guides && opts.guides !== "none") {
     drawCompositionGuides(ctx, width, height, opts.guides);
   }
 
-  // Fade / dip-to-black transition overlay
+  // 10. Fade / dip-to-black transition overlay
   if (opts.fadeBlackAlpha && opts.fadeBlackAlpha > 0.001) {
     ctx.fillStyle = `rgba(0,0,0,${Math.max(0, Math.min(1, opts.fadeBlackAlpha)).toFixed(3)})`;
     ctx.fillRect(0, 0, width, height);
