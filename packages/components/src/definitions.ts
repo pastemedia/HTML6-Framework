@@ -62,6 +62,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       quality: { type: "enum", values: ["low", "medium", "high", "auto"], default: "auto", description: "Render quality profile." },
       transparent: { type: "boolean", default: false, description: "Render with a transparent alpha channel for VP9/ProRes overlay export." },
       scroll: { type: "boolean", default: false, description: "Bind film timeline to page scroll progress (0..1) for interactive 3D landing pages." },
+      bpm: { type: "number", description: "Optional musical tempo in beats per minute (enables beat duration units like 1b, 2b and beat-synced kinetic CSS vars)." },
       title: { type: "string", description: "Human-readable film title." }
     }
   },
@@ -90,10 +91,11 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     attributes: {
       ...COMMON_ATTRS,
       id: { type: "id", required: true, description: "Unique scene ID." },
-      duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms)." },
+      duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms, 8b)." },
       weather: { type: "enum", values: ["clear", "rain", "snow", "dust"], description: "Deterministic scene weather particle effect." },
       grade: { type: "enum", values: ["none", "warm", "cool", "sepia", "noir", "vibrant"], description: "Post color-grading look preset." },
-      "posterize-fps": { type: "number", description: "Optional stop-motion quantization frame rate for collage/cutout layers (e.g. 8 or 12)." }
+      "posterize-fps": { type: "number", description: "Optional stop-motion quantization frame rate for collage/cutout layers (e.g. 8 or 12)." },
+      bpm: { type: "number", description: "Optional scene tempo override in beats per minute." }
     }
   },
   {
@@ -423,16 +425,18 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-effect",
     category: "post",
-    description: "Registered visual, VFX, or kinetic motion-graphics effect (bloom, vignette, film-grain, paper-texture, paper-boil, fireworks, confetti, lens-flare, title, letterbox).",
+    description: "Registered visual, VFX, or kinetic motion-graphics effect (bloom, vignette, film-grain, paper-texture, paper-boil, motion-blur, beat-flash, fireworks, confetti, lens-flare, title, letterbox).",
     allowedParents: ["h6-scene", "h6-layer", "h6-timeline"],
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
-      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, paper-texture, paper-boil, fireworks, confetti, lens-flare, title, letterbox)." },
+      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, paper-texture, paper-boil, motion-blur, beat-flash, fireworks, confetti, lens-flare, title, letterbox)." },
       start: { type: "duration", default: "0s", description: "Effect start time." },
       end: { type: "duration", description: "Effect end time." },
       intensity: { type: "number", default: 0.5, description: "Normalized intensity [0..2]." },
       "posterize-fps": { type: "number", description: "Optional stop-motion step cadence in FPS for collage effects (e.g. 8 or 12)." },
+      bpm: { type: "number", description: "Optional tempo in BPM for beat-synced effects (e.g. beat-flash)." },
+      angle: { type: "number", default: 0, description: "Directional angle in degrees for motion-blur streaks (0=horizontal, 90=vertical)." },
       text: { type: "string", description: "Optional kinetic motion-graphics headline text (for type=title)." },
       subtext: { type: "string", description: "Optional secondary tagline text (for type=title)." },
       color: { type: "string", description: "Optional primary accent hex color (e.g. #ffd166)." },
@@ -466,15 +470,32 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       end: { type: "duration", description: "Graphic end time." },
       preset: {
         type: "enum",
-        values: ["custom", "glass-card", "lower-third", "badge", "stat-counter", "countdown-hud", "split-text"],
+        values: [
+          "custom",
+          "glass-card",
+          "lower-third",
+          "badge",
+          "stat-counter",
+          "countdown-hud",
+          "split-text",
+          "kinetic-slam",
+          "kinetic-roll",
+          "kinetic-whip"
+        ],
         default: "custom",
-        description: "Built-in HyperFrames/Landing.love motion graphics preset or custom HTML/SVG."
+        description: "Built-in motion graphics or After Effects-style kinetic typography preset, or custom HTML/SVG."
       },
-      title: { type: "string", description: "Primary title text for built-in presets." },
+      title: { type: "string", description: "Primary title text for built-in presets (separate whip beats with '|')." },
       subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets." },
       accent: { type: "string", description: "Primary accent hex color (e.g. #ffd166)." },
+      bg: { type: "string", description: "Optional full-bleed background color for kinetic presets (e.g. #09090b or transparent)." },
+      color: { type: "string", description: "Optional primary foreground text color (e.g. #ffffff)." },
+      "invert-on-beat": { type: "boolean", default: false, description: "Flip background and foreground colors on each kinetic beat or word slam." },
+      "motion-blur": { type: "number", default: 0.45, description: "Velocity-driven directional motion-blur amount [0..1] for kinetic presets." },
+      fullbleed: { type: "boolean", default: false, description: "Render custom HTML/CSS at full 100%x100% frame size with zero automatic fade/slide wrapper." },
+      bpm: { type: "number", description: "Optional tempo in BPM for beat-synced CSS vars (--h6-beat, --h6-beat-phase, --h6-beat-pulse)." },
       split: { type: "enum", values: ["word", "char"], default: "word", description: "Token granularity for split-text kinetic reveal." },
-      stagger: { type: "number", default: 0.08, description: "Per-word or per-character stagger delay in seconds (for split-text)." },
+      stagger: { type: "number", default: 0.08, description: "Per-word or per-character stagger delay in seconds (for split-text / kinetic presets)." },
       from: { type: "number", default: 0, description: "Animated counter start value (for stat-counter)." },
       to: { type: "number", default: 100, description: "Animated counter end value (for stat-counter)." },
       unit: { type: "string", description: "Optional suffix/unit for stat-counter (e.g. %, +, K)." },

@@ -32,6 +32,7 @@ const sceneIRSchema = {
         totalFrames: { type: "integer", minimum: 0 },
         transparent: { type: "boolean" },
         scroll: { type: "boolean" },
+        bpm: { type: "number", exclusiveMinimum: 0 },
         variables: { type: "object", additionalProperties: { type: "string" } },
         styles: { type: "object" },
         location: { type: "object" }
@@ -72,6 +73,7 @@ const sceneIRSchema = {
           weather: { enum: ["clear", "rain", "snow", "dust"] },
           colorGrade: { enum: ["none", "warm", "cool", "sepia", "noir", "vibrant"] },
           posterizeFps: { type: "number", exclusiveMinimum: 0 },
+          bpm: { type: "number", exclusiveMinimum: 0 },
           styles: { type: "object" },
           location: { type: "object" }
         }

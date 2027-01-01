@@ -28,9 +28,10 @@ export interface OverlayDrawOptions {
   transparent?: boolean;
   /** Skip CPU color-grade/bloom/vignette/grain when already applied in WebGL2 GPU post-processing. */
   skipPostPasses?: boolean;
-  /** Split overlay rendering around midground <h6-video> character layers. */
-  layerPass?: "all" | "pre-video" | "post-video";
+  /** Split overlay rendering around midground <h6-video> and <h6-graphic> layers. */
+  layerPass?: "all" | "pre-video" | "post-video" | "post-graphic";
   frameSeed?: number;
+  bpm?: number;
 }
 
 function fontForLang(lang: string): string {
@@ -639,10 +640,108 @@ function drawPaperBoilVfx(
 }
 
 /**
+ * Directional shutter-smear motion blur & kinetic speed-streak overlay for fast whip-pans,
+ * zooms, and After Effects-style kinetic typography transitions.
+ */
+function drawDirectionalMotionBlurVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  seed: number
+): void {
+  const span = Math.max(1, effect.endFrame - effect.startFrame);
+  const progress = Math.max(0, Math.min(1, (localFrame - effect.startFrame) / Math.max(1, span - 1)));
+  // Bell-curve velocity envelope so short whip spans ramp cleanly up & settle back to 0
+  const env = span <= Math.round(fps * 0.9) ? Math.sin(progress * Math.PI) : 1;
+  const strength = Math.max(0, Math.min(2, effect.intensity)) * env;
+  if (strength < 0.01) return;
+
+  const angleDeg = typeof effect.params.angle === "number" ? effect.params.angle : 0;
+  const rad = (angleDeg * Math.PI) / 180;
+  const dx = Math.cos(rad);
+  const dy = Math.sin(rad);
+  const maxOffset = Math.min(width, height) * 0.028 * strength;
+
+  ctx.save();
+  // 1. Multi-tap directional shutter ghosting when backed by a real canvas surface
+  if (ctx.canvas && typeof ctx.drawImage === "function") {
+    try {
+      const taps = 4;
+      for (let t = 1; t <= taps; t++) {
+        const frac = t / taps;
+        const offX = dx * maxOffset * frac;
+        const offY = dy * maxOffset * frac;
+        ctx.globalAlpha = Math.min(0.24, (0.16 / t) * strength);
+        ctx.drawImage(ctx.canvas, offX, offY);
+        ctx.drawImage(ctx.canvas, -offX, -offY);
+      }
+    } catch {
+      // Ignore in headless mock Canvas2D environments
+    }
+  }
+
+  // 2. Subtle directional kinetic speed streaks along motion axis
+  const rand = mulberry32(seed + localFrame * 4099 + 17);
+  const streakCount = Math.round(18 * Math.min(1.5, strength));
+  ctx.globalCompositeOperation = "lighter";
+  ctx.strokeStyle =
+    typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "rgba(255,255,255,0.22)";
+  for (let i = 0; i < streakCount; i++) {
+    const sx = rand() * width;
+    const sy = rand() * height;
+    const len = (40 + rand() * 140) * (Math.min(width, height) / 720) * Math.min(1.4, strength);
+    ctx.lineWidth = Math.max(1, (1 + rand() * 1.6) * (width / 1280));
+    ctx.globalAlpha = Math.min(0.32, (0.08 + rand() * 0.14) * strength);
+    ctx.beginPath();
+    ctx.moveTo(sx - dx * len * 0.5, sy - dy * len * 0.5);
+    ctx.lineTo(sx + dx * len * 0.5, sy + dy * len * 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Musical BPM-synced beat strobe/flash overlay for kinetic typography & high-energy Shorts.
+ */
+function drawBeatFlashVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  fallbackBpm?: number
+): void {
+  const bpm =
+    typeof effect.params.bpm === "number" && effect.params.bpm > 0
+      ? effect.params.bpm
+      : fallbackBpm && fallbackBpm > 0
+        ? fallbackBpm
+        : 120;
+  const elapsedSec = Math.max(0, (localFrame - effect.startFrame) / Math.max(1, fps));
+  const beatFloat = (elapsedSec * bpm) / 60;
+  const beatPhase = beatFloat - Math.floor(beatFloat);
+  const pulse = Math.pow(1 - beatPhase, 4);
+  const alpha = Math.min(0.75, pulse * Math.max(0, Math.min(2, effect.intensity)) * 0.45);
+  if (alpha < 0.008) return;
+
+  const color = typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "#ffffff";
+  ctx.save();
+  ctx.globalCompositeOperation = "screen";
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
+/**
  * Draws post-tonemap 2D VFX, motion graphics, and overlays (fireworks, confetti, lens flares,
- * shockwave ring-bursts, paper-texture, paper-boil, color grading, bloom glow, deterministic
- * film grain, vignette, cinema letterbox, kinetic titles, composition guides, transitions,
- * and sanitized subtitles).
+ * shockwave ring-bursts, paper-texture, paper-boil, motion-blur, beat-flash, color grading,
+ * bloom glow, deterministic film grain, vignette, cinema letterbox, kinetic titles, composition
+ * guides, transitions, and sanitized subtitles).
  */
 export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: OverlayDrawOptions): void {
   const { width, height, theme } = opts;
@@ -651,6 +750,18 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
   const baseSeed = opts.sceneSeed ?? opts.frameSeed ?? 42;
   const activeEffects = opts.effects ?? [];
   const layerPass = opts.layerPass ?? "all";
+
+  // 0. Post-graphic kinetic VFX pass (runs after <h6-graphic> so motion-blur & beat-flash affect typography)
+  if (layerPass === "post-graphic") {
+    for (const eff of activeEffects) {
+      if (eff.type === "motion-blur") {
+        drawDirectionalMotionBlurVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+      } else if (eff.type === "beat-flash") {
+        drawBeatFlashVfx(ctx, width, height, eff, localFrame, fps, opts.bpm);
+      }
+    }
+    return;
+  }
 
   // 1a. Background/aerial VFX (behind midground character <h6-video>)
   if (layerPass === "all" || layerPass === "pre-video") {
@@ -674,6 +785,10 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
       drawPaperTextureVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
     } else if (eff.type === "paper-boil") {
       drawPaperBoilVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (layerPass === "all" && eff.type === "motion-blur") {
+      drawDirectionalMotionBlurVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (layerPass === "all" && eff.type === "beat-flash") {
+      drawBeatFlashVfx(ctx, width, height, eff, localFrame, fps, opts.bpm);
     }
   }
 

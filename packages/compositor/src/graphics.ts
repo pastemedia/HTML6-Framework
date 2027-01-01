@@ -5,6 +5,7 @@ export interface ActiveGraphicRenderItem {
   progress: number;
   elapsedSeconds: number;
   durationSeconds: number;
+  bpm?: number;
 }
 
 export interface GraphicRenderOptions {
@@ -17,6 +18,25 @@ export interface GraphicRenderOptions {
 function easeOutCubic(x: number): number {
   const t = Math.max(0, Math.min(1, x));
   return 1 - Math.pow(1 - t, 3);
+}
+
+function easeOutExpo(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  return t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+}
+
+function easeInOutExpo(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  if (t <= 0) return 0;
+  if (t >= 1) return 1;
+  return t < 0.5 ? Math.pow(2, 20 * t - 10) / 2 : (2 - Math.pow(2, -20 * t + 10)) / 2;
+}
+
+function easeOutBack(x: number): number {
+  const t = Math.max(0, Math.min(1, x));
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
 function escapeXmlText(text: string): string {
@@ -114,10 +134,50 @@ export function inlineGraphicImageUris(
 }
 
 /**
+ * Rewrites authored `animation-delay: <D>` and `--h6-delay: <D>` CSS declarations so per-element
+ * stagger delays are preserved cleanly when locked at frame timestamp `elapsedSeconds`:
+ * effective paused delay becomes `calc(<D> - <t>s) !important`.
+ */
+export function rewriteStaggeredDelaysInCss(rawCss: string, elapsedSeconds: number): string {
+  const tSec = Math.max(0, elapsedSeconds).toFixed(4);
+  let out = rawCss.replace(
+    /animation-delay\s*:\s*([^;!}]+?)(?:\s*!important)?(?=\s*(?:;|}|$))/gi,
+    (_full, rawDelay: string) => {
+      const d = rawDelay.trim();
+      return `animation-delay: calc(${d} - ${tSec}s) !important`;
+    }
+  );
+  out = out.replace(
+    /(--h6-delay\s*:\s*([^;!}]+?))(?=\s*(?:;|}|$))/gi,
+    (_full, decl: string, rawDelay: string) => {
+      const d = rawDelay.trim();
+      return `${decl}; animation-delay: calc(${d} - ${tSec}s) !important`;
+    }
+  );
+  return out;
+}
+
+/**
+ * Rewrites authored `animation-delay` / `--h6-delay` inside inline `style="..."` attributes on
+ * HTML/SVG elements inside `<h6-graphic>` so per-word kinetic staggers work inline too.
+ */
+export function rewriteInlineAnimationDelays(html: string, elapsedSeconds: number): string {
+  if (!/(?:animation-delay|--h6-delay)/i.test(html)) return html;
+  return html.replace(/\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/gi, (_full, dbl?: string, sgl?: string) => {
+    const quote = dbl !== undefined ? '"' : "'";
+    const body = dbl ?? sgl ?? "";
+    if (!/(?:animation-delay|--h6-delay)/i.test(body)) {
+      return `style=${quote}${body}${quote}`;
+    }
+    return `style=${quote}${rewriteStaggeredDelaysInCss(body, elapsedSeconds)}${quote}`;
+  });
+}
+
+/**
  * Rewrites CSS animation declarations so every CSS `@keyframes` animation inside `<h6-graphic>`
  * evaluates deterministically at the exact frame timestamp (`elapsedSeconds`) with zero JS
- * using Chromium's paused negative-delay specification (`animation-play-state: paused !important;
- * animation-delay: -<t>s !important;`).
+ * using Chromium's paused negative-delay specification while preserving per-element authored
+ * `animation-delay` and `--h6-delay` staggers via zero-specificity `:where(...)` base locking.
  */
 export function buildDeterministicKeyframeCss(
   rawCss: string,
@@ -127,11 +187,11 @@ export function buildDeterministicKeyframeCss(
   const delaySec = (-Math.max(0, elapsedSeconds)).toFixed(4);
   const parts: string[] = [];
   if (fontFaceCss) parts.push(fontFaceCss);
-  if (rawCss) parts.push(rawCss);
-  // Enforce deterministic frame-accurate pause & negative delay on any animated element
+  // Zero-specificity base frame-lock placed BEFORE author rules so rewritten per-element stagger delays win cleanly
   parts.push(
-    `.h6-graphic-root *, .h6-graphic-root { animation-play-state: paused !important; animation-delay: ${delaySec}s !important; }`
+    `:where(.h6-graphic-root *, .h6-graphic-root) { animation-play-state: paused !important; animation-delay: ${delaySec}s !important; }`
   );
+  if (rawCss) parts.push(rewriteStaggeredDelaysInCss(rawCss, elapsedSeconds));
   return parts.join("\n");
 }
 
@@ -148,9 +208,10 @@ function buildEmbeddedFontFaceCss(graphic: GraphicIR, fontDataUris?: Record<stri
 /**
  * Builds a deterministic, sandboxed SVG + XHTML `<foreignObject>` document for an `<h6-graphic>`
  * motion-graphics layer (HyperFrames-inspired HTML/CSS/SVG motion graphics with zero untrusted JS).
- * Supports CSS `@keyframes` deterministically frame-locked to `elapsedSeconds`, embedded base64
- * `@font-face` and image data URIs, CSS custom properties (`--h6-t`, `--h6-ease`, `--h6-in`,
- * `--h6-out`, `--h6-time`), and `{{count}}` / `{{progress}}` / `{{percent}}` runtime interpolation tokens.
+ * Supports CSS `@keyframes` deterministically frame-locked to `elapsedSeconds` with per-element
+ * stagger delay preservation, embedded base64 `@font-face` and image data URIs, full-bleed kinetic
+ * stages, BPM beat vars (`--h6-bpm`, `--h6-beat`, `--h6-beat-phase`, `--h6-beat-pulse`), and
+ * `{{count}}` / `{{progress}}` / `{{percent}}` / `{{time}}` / `{{beat}}` runtime tokens.
  */
 export function buildGraphicSvgDataUrl(
   item: ActiveGraphicRenderItem,
@@ -300,29 +361,243 @@ export function buildGraphicSvgDataUrl(
         <div style="height:${px(3)};width:${barW}%;max-width:${px(260)};margin:${px(14)} auto 0;background:linear-gradient(90deg,transparent,${accent},transparent);border-radius:999px;"></div>
         ${subtitle ? `<div style="margin-top:${px(12)};font-size:${Math.round(height * 0.028)}px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:${accent};opacity:${subEase.toFixed(3)};transform:translateY(${((1 - subEase) * 14 * s).toFixed(2)}px);">${subtitle}</div>` : ""}
       </div>`;
-  } else {
-    // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes & runtime interpolation
-    const interpolated = inlined.html
-      .replace(/\{\{\s*count\s*\}\}/g, String(animatedCount))
-      .replace(/\{\{\s*progress\s*\}\}/g, progress.toFixed(4))
-      .replace(/\{\{\s*percent\s*\}\}/g, `${Math.round(progress * 100)}%`)
-      .replace(/\{\{\s*time\s*\}\}/g, elapsedSeconds.toFixed(2));
+  } else if (graphic.preset === "kinetic-slam") {
+    // After Effects-style high-impact kinetic word slam with spring overshoot, micro camera-shake,
+    // velocity-driven motion blur, and optional beat/word color-block inversion
+    const rawTitle = String(graphic.props.title ?? "");
+    const phrases = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const items = phrases.length > 0 ? phrases : ["IMPACT"];
+    const effectiveBpm = item.bpm ?? graphic.bpm;
+    const defaultStep =
+      effectiveBpm && effectiveBpm > 0
+        ? 60 / effectiveBpm
+        : Math.max(0.18, durationSeconds / Math.max(1, items.length));
+    const stepSec =
+      graphic.props.stagger !== undefined ? Math.max(0.06, Number(graphic.props.stagger)) : defaultStep;
+    const activeIdx = Math.min(items.length - 1, Math.max(0, Math.floor(elapsedSeconds / stepSec)));
+    const localTime = Math.max(0, elapsedSeconds - activeIdx * stepSec);
+    const slamDur = Math.min(0.24, stepSec * 0.55);
+    const u = Math.min(1, localTime / Math.max(0.05, slamDur));
+    const spring = easeOutBack(u);
+    const slamScale = 2.25 + (1.0 - 2.25) * spring;
+    const velocity = u < 1 ? Math.pow(1 - u, 2) : 0;
+    const motionBlur = Number(graphic.props.motionBlur ?? 0.45);
+    const blurPx = (velocity * motionBlur * 14 * s).toFixed(2);
+    // Damped impact camera shake right after slam hits
+    const shakeDecay = Math.exp(-localTime * 18);
+    const shakeX = (Math.sin(localTime * 95 + activeIdx * 3.1) * 10 * s * shakeDecay).toFixed(2);
+    const shakeY = (Math.cos(localTime * 82 + activeIdx * 2.3) * 8 * s * shakeDecay).toFixed(2);
+
+    const invert = Boolean(graphic.props.invertOnBeat) && activeIdx % 2 === 1;
+    const baseBg = String(graphic.props.bg ?? (graphic.props.invertOnBeat ? "#09090b" : "transparent"));
+    const baseFg = String(graphic.props.color ?? "#ffffff");
+    const bgCol = invert ? (baseFg === "#ffffff" ? "#f8fafc" : baseFg) : baseBg;
+    const fgCol = invert ? (baseBg === "transparent" ? "#09090b" : baseBg) : baseFg;
+    const minDim = Math.min(width, height);
+    const word = items[activeIdx]!;
+    const fontSize = Math.round(minDim * (word.length <= 5 ? 0.22 : word.length <= 10 ? 0.155 : 0.11));
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+
     bodyMarkup = `
-      <div style="transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};font-family:${familyStack};">
-        ${interpolated}
+      <div style="
+        width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:${bgCol};color:${fgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+        overflow:hidden;padding:6%;box-sizing:border-box;
+      ">
+        <div style="
+          transform:translate(${shakeX}px,${shakeY}px) scale(${slamScale.toFixed(4)});
+          filter:${Number(blurPx) > 0.1 ? `blur(${blurPx}px)` : "none"};
+          text-align:center;font-size:${fontSize}px;font-weight:900;line-height:0.96;
+          letter-spacing:-0.04em;text-transform:uppercase;
+          color:${activeIdx === items.length - 1 && !invert ? accent : fgCol};
+        ">${escapeXmlText(word)}</div>
+        ${subtitle ? `<div style="margin-top:${px(20)};font-size:${Math.round(minDim * 0.036)}px;font-weight:800;letter-spacing:0.2em;text-transform:uppercase;color:${invert ? fgCol : accent};opacity:${Math.min(1, u * 1.4).toFixed(3)};">${subtitle}</div>` : ""}
       </div>`;
+  } else if (graphic.preset === "kinetic-roll") {
+    // Razor-sharp masked slot-machine line/word reveal (After Effects matte-mask roll)
+    const rawTitle = String(graphic.props.title ?? "");
+    const lines = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const items = lines.length > 0 ? lines : ["KINETIC", "TYPOGRAPHY"];
+    const staggerSec = Math.max(0.03, Number(graphic.props.stagger ?? 0.12));
+    const revealDur = 0.34;
+    const motionBlur = Number(graphic.props.motionBlur ?? 0.35);
+    const minDim = Math.min(width, height);
+    const fontSize = Math.round(minDim * (items.length <= 2 ? 0.145 : items.length <= 4 ? 0.112 : 0.088));
+    const baseBg = String(graphic.props.bg ?? "transparent");
+    const baseFg = String(graphic.props.color ?? "#ffffff");
+    const effectiveBpm = item.bpm ?? graphic.bpm;
+    const beatFlip =
+      Boolean(graphic.props.invertOnBeat) &&
+      effectiveBpm &&
+      effectiveBpm > 0 &&
+      Math.floor((elapsedSeconds * effectiveBpm) / 60) % 2 === 1;
+    const bgCol = beatFlip ? "#f8fafc" : baseBg;
+    const fgCol = beatFlip ? "#09090b" : baseFg;
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+
+    const rowsHtml = items
+      .map((line, idx) => {
+        const localU = Math.max(0, Math.min(1, (elapsedSeconds - idx * staggerSec) / revealDur));
+        const e = easeOutExpo(localU);
+        const dir = idx % 2 === 0 ? 1 : -1;
+        const yPct = ((1 - e) * 115 * dir).toFixed(2);
+        const skew = ((1 - e) * 8 * dir).toFixed(2);
+        const vel = localU > 0 && localU < 1 ? Math.pow(1 - localU, 2) : 0;
+        const blur = (vel * motionBlur * 9 * s).toFixed(2);
+        const isHero = idx === items.length - 1;
+        return `<div style="overflow:hidden;padding:${px(4)} ${px(12)};">
+          <div style="
+            transform:translateY(${yPct}%) skewY(${skew}deg);
+            filter:${Number(blur) > 0.1 ? `blur(${blur}px)` : "none"};
+            font-size:${fontSize}px;font-weight:900;line-height:0.98;letter-spacing:-0.035em;
+            text-transform:uppercase;color:${isHero && !beatFlip ? accent : fgCol};
+          ">${escapeXmlText(line)}</div>
+        </div>`;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:${bgCol};color:${fgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+        padding:8%;box-sizing:border-box;text-align:center;
+      ">
+        ${subtitle ? `<div style="margin-bottom:${px(18)};padding:${px(6)} ${px(18)};border-radius:999px;background:${accent};color:#09090b;font-size:${Math.round(minDim * 0.028)}px;font-weight:900;letter-spacing:0.16em;text-transform:uppercase;">${subtitle}</div>` : ""}
+        ${rowsHtml}
+      </div>`;
+  } else if (graphic.preset === "kinetic-whip") {
+    // Classic After Effects 90-degree camera whip-pan & zoom typographic world
+    const rawTitle = String(graphic.props.title ?? "");
+    const beats = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const items = beats.length > 0 ? beats : ["FAST", "BOLD", "MOTION"];
+    const effectiveBpm = item.bpm ?? graphic.bpm;
+    const beatDur =
+      effectiveBpm && effectiveBpm > 0
+        ? 60 / effectiveBpm
+        : Math.max(0.35, durationSeconds / Math.max(1, items.length));
+    const exactBeat = Math.max(0, elapsedSeconds / beatDur);
+    const beatIdx = Math.min(items.length - 1, Math.floor(exactBeat));
+    const beatFrac = beatIdx < items.length - 1 ? exactBeat - beatIdx : 0;
+
+    // Hold cleanly for first 72% of each beat, then execute exponential AE whip-pan in last 28%
+    const whipWindow = 0.28;
+    const whipU = beatFrac > 1 - whipWindow ? (beatFrac - (1 - whipWindow)) / whipWindow : 0;
+    const whipEase = easeInOutExpo(whipU);
+    const whipVelocity = whipU > 0 && whipU < 1 ? Math.sin(whipU * Math.PI) : 0;
+    const motionBlur = Number(graphic.props.motionBlur ?? 0.55);
+    const blurPx = (whipVelocity * motionBlur * 16 * s).toFixed(2);
+
+    const minDim = Math.min(width, height);
+    const stride = Math.round(minDim * 0.95);
+    const layout = items.map((label, idx) => {
+      const angles = [0, 90, 0, -90];
+      const angle = angles[idx % angles.length]!;
+      const x = (idx % 2 === 0 ? 1 : -1) * Math.floor((idx + 1) / 2) * stride * 0.55;
+      const y = idx * stride * 0.62;
+      return { label, x, y, angle };
+    });
+
+    const curr = layout[beatIdx]!;
+    const next = layout[Math.min(layout.length - 1, beatIdx + 1)]!;
+    const camX = curr.x + (next.x - curr.x) * whipEase;
+    const camY = curr.y + (next.y - curr.y) * whipEase;
+    const camRot = -(curr.angle + (next.angle - curr.angle) * whipEase);
+    const camZoom = 1 + whipVelocity * 0.16;
+
+    const invert = Boolean(graphic.props.invertOnBeat) && beatIdx % 2 === 1;
+    const baseBg = String(graphic.props.bg ?? "#09090b");
+    const baseFg = String(graphic.props.color ?? "#ffffff");
+    const bgCol = invert ? "#f8fafc" : baseBg;
+    const fgCol = invert ? "#09090b" : baseFg;
+    const fontSize = Math.round(minDim * 0.145);
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+
+    const stageItemsHtml = layout
+      .map((node, idx) => {
+        const isCurrent = idx === beatIdx || (whipU > 0.35 && idx === beatIdx + 1);
+        const nodeColor = idx % 3 === 2 && !invert ? accent : fgCol;
+        return `<div style="
+          position:absolute;left:${Math.round(node.x)}px;top:${Math.round(node.y)}px;
+          transform:translate(-50%,-50%) rotate(${node.angle}deg);
+          white-space:nowrap;font-size:${fontSize}px;font-weight:900;letter-spacing:-0.04em;
+          text-transform:uppercase;color:${nodeColor};opacity:${isCurrent ? "1" : "0.24"};
+        ">${escapeXmlText(node.label)}</div>`;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;position:relative;overflow:hidden;
+        background:${bgCol};color:${fgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+      ">
+        <div style="
+          position:absolute;left:50%;top:50%;width:0;height:0;
+          transform:scale(${camZoom.toFixed(4)}) rotate(${camRot.toFixed(2)}deg) translate(${(-camX).toFixed(1)}px,${(-camY).toFixed(1)}px);
+          filter:${Number(blurPx) > 0.1 ? `blur(${blurPx}px)` : "none"};
+        ">${stageItemsHtml}</div>
+        ${subtitle ? `<div style="position:absolute;bottom:6%;left:0;right:0;text-align:center;font-size:${Math.round(minDim * 0.028)}px;font-weight:800;letter-spacing:0.22em;text-transform:uppercase;color:${invert ? fgCol : accent};">${subtitle}</div>` : ""}
+      </div>`;
+  } else {
+    // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes, stagger-preserving delays & runtime interpolation
+    const effectiveBpm = item.bpm ?? graphic.bpm;
+    const beatIdxVal =
+      effectiveBpm && effectiveBpm > 0 ? Math.floor((elapsedSeconds * effectiveBpm) / 60) : 0;
+    const interpolated = rewriteInlineAnimationDelays(
+      inlined.html
+        .replace(/\{\{\s*count\s*\}\}/g, String(animatedCount))
+        .replace(/\{\{\s*progress\s*\}\}/g, progress.toFixed(4))
+        .replace(/\{\{\s*percent\s*\}\}/g, `${Math.round(progress * 100)}%`)
+        .replace(/\{\{\s*time\s*\}\}/g, elapsedSeconds.toFixed(2))
+        .replace(/\{\{\s*beat\s*\}\}/g, String(beatIdxVal)),
+      elapsedSeconds
+    );
+    if (graphic.fullbleed) {
+      const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+      bodyMarkup = `
+        <div style="width:100%;height:100%;position:relative;opacity:${masterOp.toFixed(3)};font-family:${familyStack};">
+          ${interpolated}
+        </div>`;
+    } else {
+      bodyMarkup = `
+        <div style="transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};font-family:${familyStack};">
+          ${interpolated}
+        </div>`;
+    }
   }
+
+  const isFullStage =
+    Boolean(graphic.fullbleed) ||
+    graphic.preset === "kinetic-slam" ||
+    graphic.preset === "kinetic-roll" ||
+    graphic.preset === "kinetic-whip";
+
+  const effectiveBpm = item.bpm ?? graphic.bpm;
+  const beatVarsCss = (() => {
+    if (!effectiveBpm || effectiveBpm <= 0) return "";
+    const beatFloat = (Math.max(0, elapsedSeconds) * effectiveBpm) / 60;
+    const beatIdx = Math.floor(beatFloat);
+    const beatPhase = beatFloat - beatIdx;
+    const beatPulse = Math.pow(1 - beatPhase, 3);
+    return `--h6-bpm:${effectiveBpm};--h6-beat:${beatIdx};--h6-beat-phase:${beatPhase.toFixed(5)};--h6-beat-pulse:${beatPulse.toFixed(5)};`;
+  })();
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
   <foreignObject x="0" y="0" width="${width}" height="${height}">
     <div xmlns="http://www.w3.org/1999/xhtml" class="h6-graphic-root" style="
       width:${width}px;height:${height}px;box-sizing:border-box;
-      display:flex;${alignmentCss(pos)}
+      ${isFullStage ? "display:block;position:relative;overflow:hidden;" : `display:flex;${alignmentCss(pos)}`}
       --h6-t:${progress.toFixed(5)};
       --h6-ease:${ease.toFixed(5)};
       --h6-in:${inT.toFixed(5)};
       --h6-out:${outT.toFixed(5)};
       --h6-time:${elapsedSeconds.toFixed(4)};
+      ${beatVarsCss}
     ">${finalStyleBlock}${bodyMarkup}</div>
   </foreignObject>
 </svg>`;

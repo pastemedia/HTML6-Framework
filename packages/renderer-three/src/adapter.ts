@@ -1345,7 +1345,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         letterbox: passMeta.hasCinemaSub || hasLetterboxEffect,
         transparent: isTransparent,
         skipPostPasses: Boolean(this.postProcessor),
-        frameSeed: state.seed + state.frame * 31
+        frameSeed: state.seed + state.frame * 31,
+        ...(state.bpm !== undefined ? { bpm: state.bpm } : {})
       };
 
       // Pass A: Aerial VFX (fireworks, flares, shockwave rings) behind midground character video
@@ -1372,6 +1373,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           imageDataUris: this.loadedImageDataUris
         });
       }
+
+      // Pass D2: Post-graphic kinetic VFX (directional motion-blur & beat-flash over typography)
+      drawOverlaysToCanvas2D(this.compositeCtx, { ...sharedOverlayOpts, layerPass: "post-graphic" });
 
       // Pass E: Foreground <h6-video> clips on top of graphics if declared
       if (state.activeVideos.length > 0) {

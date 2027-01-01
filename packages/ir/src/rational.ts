@@ -76,9 +76,9 @@ export function frameToSeconds(frame: number, fps: RationalFps): number {
 }
 
 /**
- * Convert a duration string ("12s", "500ms", "48f", or numeric seconds) to integer frames.
+ * Convert a duration string ("12s", "500ms", "48f", "2b" beats, or numeric seconds) to integer frames.
  */
-export function parseTimeToFrames(input: string | number, fps: RationalFps): number {
+export function parseTimeToFrames(input: string | number, fps: RationalFps, bpm?: number): number {
   if (typeof input === "number") {
     if (!Number.isFinite(input) || input < 0) {
       throw new RangeError(`Time value must be a non-negative finite number, got ${input}`);
@@ -90,6 +90,13 @@ export function parseTimeToFrames(input: string | number, fps: RationalFps): num
   const frameMatch = /^(\d+)f$/i.exec(trimmed);
   if (frameMatch) {
     return Number(frameMatch[1]);
+  }
+
+  const beatMatch = /^(\d+(?:\.\d+)?)(?:b|beats?)$/i.exec(trimmed);
+  if (beatMatch) {
+    const tempo = bpm && Number.isFinite(bpm) && bpm > 0 ? bpm : 120;
+    const seconds = (Number(beatMatch[1]) * 60) / tempo;
+    return Math.round((seconds * fps.num) / fps.den);
   }
 
   const msMatch = /^(\d+(?:\.\d+)?)ms$/i.exec(trimmed);
@@ -104,7 +111,7 @@ export function parseTimeToFrames(input: string | number, fps: RationalFps): num
     return Math.round((seconds * fps.num) / fps.den);
   }
 
-  throw new RangeError(`Invalid time expression "${input}". Use s, ms, or f (e.g. "4s", "500ms", "24f").`);
+  throw new RangeError(`Invalid time expression "${input}". Use s, ms, f, or b (e.g. "4s", "500ms", "24f", "2b").`);
 }
 
 /**

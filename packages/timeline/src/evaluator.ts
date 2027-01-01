@@ -89,6 +89,7 @@ export interface ActiveGraphicState {
   progress: number; // [0..1]
   elapsedSeconds: number;
   durationSeconds: number;
+  bpm?: number;
 }
 
 export interface ActiveVideoState {
@@ -105,6 +106,7 @@ export interface EvaluatedFrameState {
   sceneId: string;
   sceneLocalFrame: number;
   sceneLocalSeconds: number;
+  bpm?: number;
   activeShot?: ActiveShotState;
   activeTransition?: ActiveTransitionState;
   objects: Record<string, EvaluatedObjectState>;
@@ -492,6 +494,8 @@ export function evaluateSceneAtLocalFrame(
     isFrameInRange(sceneLocalFrame, ef.startFrame, ef.endFrame)
   );
 
+  const resolvedSceneBpm = scene.bpm ?? ir.film.bpm;
+
   const activeGraphics: ActiveGraphicState[] = (scene.graphics ?? [])
     .filter((g) => isFrameInRange(sceneLocalFrame, g.startFrame, g.endFrame))
     .map((g) => {
@@ -499,11 +503,13 @@ export function evaluateSceneAtLocalFrame(
       const rawLocal = sceneLocalFrame - g.startFrame;
       const gPosterize = g.posterizeFps ?? scene.posterizeFps;
       const local = quantizeFrame(rawLocal, fps, gPosterize);
+      const gBpm = g.bpm ?? resolvedSceneBpm;
       return {
         graphic: g,
         progress: span <= 1 ? 0 : local / (span - 1),
         elapsedSeconds: frameToSeconds(local, fps),
-        durationSeconds: frameToSeconds(span, fps)
+        durationSeconds: frameToSeconds(span, fps),
+        ...(gBpm !== undefined ? { bpm: gBpm } : {})
       };
     });
 
@@ -532,6 +538,7 @@ export function evaluateSceneAtLocalFrame(
     sceneId: scene.id,
     sceneLocalFrame,
     sceneLocalSeconds,
+    ...(resolvedSceneBpm !== undefined ? { bpm: resolvedSceneBpm } : {}),
     ...(activeShot ? { activeShot } : {}),
     ...(activeTransition ? { activeTransition } : {}),
     objects,

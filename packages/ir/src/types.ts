@@ -319,6 +319,8 @@ export interface GraphicIR {
   fontSrc?: string;
   imageAssets?: string[];
   posterizeFps?: number;
+  fullbleed?: boolean;
+  bpm?: number;
   props: Record<string, string | number | boolean>;
   styles: ResolvedStyles;
   location?: SourceLocation;
@@ -407,6 +409,7 @@ export interface SceneNodeIR {
   weather?: WeatherType;
   colorGrade?: ColorGradePreset;
   posterizeFps?: number;
+  bpm?: number;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -424,6 +427,7 @@ export interface SceneIR {
     totalFrames: number;
     transparent?: boolean;
     scroll?: boolean;
+    bpm?: number;
     variables?: Record<string, string>;
     styles?: ResolvedStyles;
     location?: SourceLocation;

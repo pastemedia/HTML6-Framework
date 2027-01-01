@@ -304,7 +304,7 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
     }
 
     if (this.aovMode === "beauty") {
-      drawOverlaysToCanvas2D(ctx, {
+      const sharedOpts = {
         width: this.width,
         height: this.height,
         theme,
@@ -317,14 +317,18 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
         guides: this.guideMode,
         transparent: isTransparent,
         frameSeed: state.seed + state.frame * 31,
-        letterbox: state.activeSubtitles.some((s) => s.position === "cinema")
-      });
+        letterbox: state.activeSubtitles.some((s) => s.position === "cinema"),
+        ...(state.bpm !== undefined ? { bpm: state.bpm } : {})
+      };
+      drawOverlaysToCanvas2D(ctx, { ...sharedOpts, layerPass: "pre-video" });
+      drawOverlaysToCanvas2D(ctx, { ...sharedOpts, layerPass: "post-video" });
       if (state.activeGraphics.length > 0) {
         await drawGraphicsToCanvas2D(ctx, state.activeGraphics, this.width, this.height, {
           fontDataUris: this.loadedFontDataUris,
           imageDataUris: this.loadedImageDataUris
         });
       }
+      drawOverlaysToCanvas2D(ctx, { ...sharedOpts, layerPass: "post-graphic" });
     }
   }
 

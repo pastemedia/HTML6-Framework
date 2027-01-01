@@ -395,6 +395,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
 
   const seed = options.seedOverride ?? (filmEl.attrs.seed !== undefined ? Number(filmEl.attrs.seed) : 42);
   const quality = (filmEl.attrs.quality ?? filmCascade.styles["--h6-quality"] ?? "auto") as QualityProfile;
+  const rawFilmBpm = filmEl.attrs.bpm !== undefined ? Number(filmEl.attrs.bpm) : undefined;
+  const filmBpm = rawFilmBpm !== undefined && Number.isFinite(rawFilmBpm) && rawFilmBpm > 0 ? rawFilmBpm : undefined;
 
   const scenes: SceneNodeIR[] = [];
   const transitions: TransitionIR[] = [];
@@ -444,9 +446,14 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     };
     const sceneAncestors: ElementMatchNode[] = [filmMatchNode, sceneMatchNode];
 
+    const rawSceneBpm = child.attrs.bpm !== undefined ? Number(child.attrs.bpm) : undefined;
+    const explicitSceneBpm =
+      rawSceneBpm !== undefined && Number.isFinite(rawSceneBpm) && rawSceneBpm > 0 ? rawSceneBpm : undefined;
+    const sceneBpm = explicitSceneBpm ?? filmBpm;
+
     let durationFrames = 0;
     try {
-      durationFrames = parseTimeToFrames(child.attrs.duration ?? "0s", fps);
+      durationFrames = parseTimeToFrames(child.attrs.duration ?? "0s", fps, sceneBpm);
       if (durationFrames <= 0) {
         diagnostics.push({
           code: "H6_INVALID_DURATION",
@@ -489,12 +496,26 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       graphicId: string,
       cascadeStyles: ResolvedStyles
     ) => {
-      const gStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
-      const gEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+      const rawGBpm = node.attrs.bpm !== undefined ? Number(node.attrs.bpm) : undefined;
+      const gBpm = rawGBpm !== undefined && Number.isFinite(rawGBpm) && rawGBpm > 0 ? rawGBpm : undefined;
+      const effectiveBpm = gBpm ?? sceneBpm;
+      const gStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location, effectiveBpm);
+      const gEnd = node.attrs.end
+        ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location, effectiveBpm)
+        : durationFrames;
       const props: Record<string, string | number | boolean> = {};
       if (node.attrs.title) props.title = sanitizeOverlayText(node.attrs.title);
       if (node.attrs.subtitle) props.subtitle = sanitizeOverlayText(node.attrs.subtitle);
       if (node.attrs.accent) props.accent = node.attrs.accent.trim();
+      if (node.attrs.bg) props.bg = node.attrs.bg.trim();
+      if (node.attrs.color) props.color = node.attrs.color.trim();
+      if (node.attrs["invert-on-beat"] !== undefined) {
+        props.invertOnBeat = parseBool(node.attrs["invert-on-beat"], false);
+      }
+      if (node.attrs["motion-blur"] !== undefined) {
+        const mb = Number(node.attrs["motion-blur"]);
+        if (Number.isFinite(mb)) props.motionBlur = Math.max(0, Math.min(1, mb));
+      }
       if (node.attrs.split) props.split = node.attrs.split.trim();
       if (node.attrs.stagger !== undefined) props.stagger = Number(node.attrs.stagger);
       if (node.attrs.from !== undefined) props.from = Number(node.attrs.from);
@@ -503,6 +524,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       if (node.attrs.lang) props.lang = node.attrs.lang.trim();
       if (node.attrs.position) props.position = node.attrs.position.trim();
       if (node.attrs.opacity !== undefined) props.opacity = Number(node.attrs.opacity);
+      const fullbleed = parseBool(node.attrs.fullbleed, false);
       const fontFamily = node.attrs["font-family"]?.trim();
       const fontSrc = node.attrs["font-src"]?.trim();
       if (fontSrc && !fontSrc.startsWith("data:")) {
@@ -526,6 +548,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         ...(fontSrc ? { fontSrc } : {}),
         ...(imageAssets.length > 0 ? { imageAssets } : {}),
         ...(posterizeFps !== undefined ? { posterizeFps } : {}),
+        ...(fullbleed ? { fullbleed: true } : {}),
+        ...(gBpm !== undefined ? { bpm: gBpm } : {}),
         props,
         styles: cascadeStyles,
         location: node.location
@@ -539,10 +563,12 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     ) => {
       const src = node.attrs.src?.trim() ?? "";
       recordAsset(src, "video", videoId, node.location);
-      const vStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
-      const vEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+      const vStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location, sceneBpm);
+      const vEnd = node.attrs.end
+        ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location, sceneBpm)
+        : durationFrames;
       const trimFrames = node.attrs["trim-start"]
-        ? parseSafeFrames(node.attrs["trim-start"], fps, diagnostics, node.location)
+        ? parseSafeFrames(node.attrs["trim-start"], fps, diagnostics, node.location, sceneBpm)
         : 0;
       const trimStartSeconds = (trimFrames * fps.den) / fps.num;
       const chromaKey = node.attrs["chroma-key"]?.trim();
@@ -728,8 +754,10 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           location: node.location
         });
       } else if (node.tag === "h6-effect") {
-        const effStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
-        const effEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+        const effStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location, sceneBpm);
+        const effEnd = node.attrs.end
+          ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location, sceneBpm)
+          : durationFrames;
         const params: Record<string, string | number | boolean> = {};
         if (node.attrs.text) params.text = sanitizeOverlayText(node.attrs.text);
         if (node.attrs.subtext) params.subtext = sanitizeOverlayText(node.attrs.subtext);
@@ -739,6 +767,14 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         if (node.attrs["posterize-fps"] !== undefined) {
           const pFps = Number(node.attrs["posterize-fps"]);
           if (Number.isFinite(pFps) && pFps > 0) params.posterizeFps = pFps;
+        }
+        if (node.attrs.bpm !== undefined) {
+          const eBpm = Number(node.attrs.bpm);
+          if (Number.isFinite(eBpm) && eBpm > 0) params.bpm = eBpm;
+        }
+        if (node.attrs.angle !== undefined) {
+          const ang = Number(node.attrs.angle);
+          if (Number.isFinite(ang)) params.angle = ang;
         }
         effects.push({
           id: itemId,
@@ -974,8 +1010,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
               location: entry.location
             });
           }
-          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
-          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location);
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location, sceneBpm);
+          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location, sceneBpm);
           if (e <= s) {
             diagnostics.push({
               code: "H6_INVALID_RANGE",
@@ -1011,8 +1047,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
               location: entry.location
             });
           }
-          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
-          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location);
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location, sceneBpm);
+          const e = parseSafeFrames(entry.attrs.end ?? `${durationFrames}f`, fps, diagnostics, entry.location, sceneBpm);
           if (e <= s) {
             diagnostics.push({
               code: "H6_INVALID_RANGE",
@@ -1032,8 +1068,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             endFrame: e,
             speed: Number(entry.attrs.speed ?? cascade.styles["--h6-anim-speed"] ?? 1),
             loop: (entry.attrs.loop as LoopMode) ?? "repeat",
-            blendInFrames: parseSafeFrames(entry.attrs["blend-in"] ?? "0s", fps, diagnostics, entry.location),
-            blendOutFrames: parseSafeFrames(entry.attrs["blend-out"] ?? "0s", fps, diagnostics, entry.location),
+            blendInFrames: parseSafeFrames(entry.attrs["blend-in"] ?? "0s", fps, diagnostics, entry.location, sceneBpm),
+            blendOutFrames: parseSafeFrames(entry.attrs["blend-out"] ?? "0s", fps, diagnostics, entry.location, sceneBpm),
             additive: parseBool(entry.attrs.additive, false),
             priority: Number(entry.attrs.priority ?? 0),
             ...(emotion ? { emotion } : {}),
@@ -1055,7 +1091,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             });
           }
           const prop = (entry.attrs.property ?? "position") as KeyframeProperty;
-          const kfFrame = parseSafeFrames(entry.attrs.at ?? "0s", fps, diagnostics, entry.location);
+          const kfFrame = parseSafeFrames(entry.attrs.at ?? "0s", fps, diagnostics, entry.location, sceneBpm);
           const isVecProp = prop === "position" || prop === "rotation" || prop === "scale";
           let kfValue: number | Vec3;
           if (isVecProp) {
@@ -1120,12 +1156,12 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           if (entry.attrs.visemes) {
             recordAsset(entry.attrs.visemes, "visemes", entryId, entry.location);
           }
-          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location, sceneBpm);
           const defaultDurFrames = Math.max(parseTimeToFrames("3s", fps), Math.min(durationFrames - s, parseTimeToFrames("4s", fps)));
           const e = entry.attrs.end
-            ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location)
+            ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location, sceneBpm)
             : entry.attrs.duration
-              ? s + parseSafeFrames(entry.attrs.duration, fps, diagnostics, entry.location)
+              ? s + parseSafeFrames(entry.attrs.duration, fps, diagnostics, entry.location, sceneBpm)
               : Math.min(durationFrames, s + defaultDurFrames);
 
           dialogues.push({
@@ -1146,8 +1182,10 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           const src = entry.attrs.src ?? "";
           recordAsset(src, "audio", entryId, entry.location);
           const bus: AudioBus = entry.tag === "h6-music" ? "music" : ((entry.attrs.bus as AudioBus) ?? "effects");
-          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
-          const e = entry.attrs.end ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location) : durationFrames;
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location, sceneBpm);
+          const e = entry.attrs.end
+            ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location, sceneBpm)
+            : durationFrames;
           audio.push({
             id: entryId,
             bus,
@@ -1155,8 +1193,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             startFrame: s,
             endFrame: Math.max(s + 1, e),
             gainDb: Number(entry.attrs.gain ?? (bus === "music" ? -8 : -3)),
-            fadeInFrames: parseSafeFrames(entry.attrs["fade-in"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location),
-            fadeOutFrames: parseSafeFrames(entry.attrs["fade-out"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location),
+            fadeInFrames: parseSafeFrames(entry.attrs["fade-in"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location, sceneBpm),
+            fadeOutFrames: parseSafeFrames(entry.attrs["fade-out"] ?? (bus === "music" ? "0.5s" : "0s"), fps, diagnostics, entry.location, sceneBpm),
             loop: parseBool(entry.attrs.loop, false),
             pan: Math.max(-1, Math.min(1, Number(entry.attrs.pan ?? 0))),
             ...(parseBool(entry.attrs.spatial, false) ? { spatial: true } : {}),
@@ -1165,8 +1203,10 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
             location: entry.location
           });
         } else if (entry.tag === "h6-effect") {
-          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location);
-          const e = entry.attrs.end ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location) : durationFrames;
+          const s = parseSafeFrames(entry.attrs.start ?? "0s", fps, diagnostics, entry.location, sceneBpm);
+          const e = entry.attrs.end
+            ? parseSafeFrames(entry.attrs.end, fps, diagnostics, entry.location, sceneBpm)
+            : durationFrames;
           const params: Record<string, string | number | boolean> = {};
           if (entry.attrs.text) params.text = sanitizeOverlayText(entry.attrs.text);
           if (entry.attrs.subtext) params.subtext = sanitizeOverlayText(entry.attrs.subtext);
@@ -1176,6 +1216,14 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           if (entry.attrs["posterize-fps"] !== undefined) {
             const pFps = Number(entry.attrs["posterize-fps"]);
             if (Number.isFinite(pFps) && pFps > 0) params.posterizeFps = pFps;
+          }
+          if (entry.attrs.bpm !== undefined) {
+            const eBpm = Number(entry.attrs.bpm);
+            if (Number.isFinite(eBpm) && eBpm > 0) params.bpm = eBpm;
+          }
+          if (entry.attrs.angle !== undefined) {
+            const ang = Number(entry.attrs.angle);
+            if (Number.isFinite(ang)) params.angle = ang;
           }
           effects.push({
             id: entryId,
@@ -1226,6 +1274,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       ...(weather && weather !== "clear" ? { weather } : {}),
       ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),
       ...(scenePosterizeFps !== undefined ? { posterizeFps: scenePosterizeFps } : {}),
+      ...(explicitSceneBpm !== undefined ? { bpm: explicitSceneBpm } : {}),
       styles: sceneCascade.styles,
       location: child.location
     });
@@ -1245,7 +1294,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       });
       continue;
     }
-    const dur = parseSafeFrames(pt.el.attrs.duration ?? "0.5s", fps, diagnostics, pt.el.location);
+    const dur = parseSafeFrames(pt.el.attrs.duration ?? "0.5s", fps, diagnostics, pt.el.location, filmBpm);
     transitions.push({
       id: tId,
       fromScene,
@@ -1294,6 +1343,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       totalFrames: cursorFrame,
       ...(transparent ? { transparent: true } : {}),
       ...(scroll ? { scroll: true } : {}),
+      ...(filmBpm !== undefined ? { bpm: filmBpm } : {}),
       ...(varsObj ? { variables: varsObj } : {}),
       styles: filmCascade.styles,
       location: filmEl.location
@@ -1327,9 +1377,15 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
   };
 }
 
-function parseSafeFrames(raw: string, fps: RationalFps, diagnostics: Diagnostic[], loc: SourceLocation): number {
+function parseSafeFrames(
+  raw: string,
+  fps: RationalFps,
+  diagnostics: Diagnostic[],
+  loc: SourceLocation,
+  bpm?: number
+): number {
   try {
-    return parseTimeToFrames(raw, fps);
+    return parseTimeToFrames(raw, fps, bpm);
   } catch (e) {
     diagnostics.push({
       code: "H6_INVALID_TIME",
