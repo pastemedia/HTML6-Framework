@@ -480,16 +480,27 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
           "split-text",
           "kinetic-slam",
           "kinetic-roll",
-          "kinetic-whip"
+          "kinetic-whip",
+          "browser-mockup",
+          "comparison-cards",
+          "step-flow",
+          "mascot"
         ],
         default: "custom",
-        description: "Built-in motion graphics or After Effects-style kinetic typography preset, or custom HTML/SVG."
+        description: "Built-in motion graphics, kinetic typography, or 2D flat-vector explainer preset, or custom HTML/SVG."
       },
-      title: { type: "string", description: "Primary title text for built-in presets (separate whip beats with '|')." },
-      subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets." },
+      title: { type: "string", description: "Primary title text for built-in presets (separate items/beats with '|')." },
+      subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets (separate card labels with '|')." },
       accent: { type: "string", description: "Primary accent hex color (e.g. #ffd166)." },
-      bg: { type: "string", description: "Optional full-bleed background color for kinetic presets (e.g. #09090b or transparent)." },
+      bg: { type: "string", description: "Optional full-bleed background color for kinetic/explainer presets." },
       color: { type: "string", description: "Optional primary foreground text color (e.g. #ffffff)." },
+      pose: {
+        type: "enum",
+        values: ["idle", "wave", "point", "talk"],
+        default: "wave",
+        description: "Articulated pose for the built-in 2D flat-vector mascot puppet preset."
+      },
+      highlight: { type: "integer", description: "Zero-based index of the highlighted card or active step (for comparison-cards / step-flow)." },
       "invert-on-beat": { type: "boolean", default: false, description: "Flip background and foreground colors on each kinetic beat or word slam." },
       "motion-blur": { type: "number", default: 0.45, description: "Velocity-driven directional motion-blur amount [0..1] for kinetic presets." },
       fullbleed: { type: "boolean", default: false, description: "Render custom HTML/CSS at full 100%x100% frame size with zero automatic fade/slide wrapper." },

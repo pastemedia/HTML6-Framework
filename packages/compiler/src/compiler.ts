@@ -509,6 +509,11 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       if (node.attrs.accent) props.accent = node.attrs.accent.trim();
       if (node.attrs.bg) props.bg = node.attrs.bg.trim();
       if (node.attrs.color) props.color = node.attrs.color.trim();
+      if (node.attrs.pose) props.pose = node.attrs.pose.trim();
+      if (node.attrs.highlight !== undefined) {
+        const hl = Number(node.attrs.highlight);
+        if (Number.isFinite(hl)) props.highlight = Math.max(0, Math.trunc(hl));
+      }
       if (node.attrs["invert-on-beat"] !== undefined) {
         props.invertOnBeat = parseBool(node.attrs["invert-on-beat"], false);
       }
