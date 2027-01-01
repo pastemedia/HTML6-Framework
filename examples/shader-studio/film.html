@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Omega HTML6 — Procedural Shader &amp; Studio Materials Showcase</title>
+  <!-- Independent declarative 3D film/VFX framework (not a browser standard) -->
+</head>
+<body>
+  <h6-film id="shader_studio_showcase" fps="24" width="1280" height="720" seed="2027" theme="pbr" quality="high" title="Procedural Shader Studio">
+    <h6-var name="brand" value="OMEGA HTML6"></h6-var>
+    <h6-var name="tagline" value="ZERO-ASSET PROCEDURAL SHADERS"></h6-var>
+
+    <!-- Scene 1: Portal Field + Glass, Holographic & Chrome Studio Materials -->
+    <h6-scene id="portal_studio" duration="3s" grade="vibrant">
+      <h6-backdrop id="bg_portal" preset="portal" color="#06081a" accent="#8b5cf6" speed="1.1" intensity="1.15" scale="1.0"></h6-backdrop>
+
+      <h6-layer id="stage_1" kind="world">
+        <h6-prop id="knot_glass" src="procedural-knot.glb" class="mat-glass" position="-2.0 0.25 0" rotation="12 20 0" scale="1.05 1.05 1.05"></h6-prop>
+        <h6-prop id="sphere_holo" src="procedural-sphere.glb" class="mat-holographic" position="0 0.35 0.35" rotation="0 0 0" scale="1.2 1.2 1.2"></h6-prop>
+        <h6-prop id="torus_chrome" src="procedural-torus.glb" class="mat-chrome" position="2.0 0.25 0" rotation="18 -25 0" scale="1.0 1.0 1.0"></h6-prop>
+      </h6-layer>
+
+      <h6-camera id="cam_studio_1" position="0 1.25 7.4" look-at="0 0.95 0" lens="35" framing="custom"></h6-camera>
+      <h6-light id="key_1" type="studio" color="#ffffff" intensity="1.55" position="6 9 7" shadow="true"></h6-light>
+      <h6-light id="rim_1" type="neon" color="#a78bfa" intensity="1.1" position="-6 5 -4" shadow="false"></h6-light>
+
+      <h6-timeline>
+        <h6-shot camera="cam_studio_1" start="0s" end="3s" motion="dolly-in"></h6-shot>
+        <h6-keyframe target="knot_glass" property="rotation" at="0s" value="12 0 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="knot_glass" property="rotation" at="3s" value="12 180 45" easing="linear"></h6-keyframe>
+        <h6-keyframe target="sphere_holo" property="rotation" at="0s" value="0 0 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="sphere_holo" property="rotation" at="3s" value="25 140 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="torus_chrome" property="rotation" at="0s" value="18 -25 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="torus_chrome" property="rotation" at="3s" value="60 155 30" easing="linear"></h6-keyframe>
+        <h6-effect type="bloom" start="0s" end="3s" intensity="0.55"></h6-effect>
+        <h6-effect type="vignette" start="0s" end="3s" intensity="0.28"></h6-effect>
+        <h6-graphic
+          id="title_1"
+          preset="split-text"
+          start="0.1s"
+          end="2.9s"
+          title="{{brand}}"
+          subtitle="{{tagline}}"
+          accent="#c4b5fd"
+          split="word"
+          stagger="0.08"
+          position="top"
+        ></h6-graphic>
+      </h6-timeline>
+    </h6-scene>
+
+    <h6-transition type="displacement" duration="0.75s"></h6-transition>
+
+    <!-- Scene 2: Sunset Waves + Wireframe Glow & Halftone Print Materials -->
+    <h6-scene id="synth_waves" duration="3s" grade="vibrant">
+      <h6-backdrop id="bg_sunset" preset="sunset-waves" color="#11052c" accent="#ff3e9d" speed="1.25" intensity="1.15" scale="1.0"></h6-backdrop>
+
+      <h6-layer id="stage_2" kind="world">
+        <h6-prop id="crystal_wire" src="procedural-crystal.glb" class="mat-wireframe-glow" position="-1.5 0.35 0.2" rotation="15 20 0" scale="1.25 1.25 1.25"></h6-prop>
+        <h6-prop id="knot_halftone" src="procedural-knot.glb" class="mat-halftone" position="1.5 0.3 0.2" rotation="10 -25 0" scale="1.15 1.15 1.15"></h6-prop>
+      </h6-layer>
+
+      <h6-camera id="cam_studio_2" position="0 1.3 5.2" look-at="0 0.95 0" lens="45" framing="custom"></h6-camera>
+      <h6-light id="key_2" type="dusk" color="#ffd6e8" intensity="1.4" position="5 8 6" shadow="true"></h6-light>
+
+      <h6-timeline>
+        <h6-shot camera="cam_studio_2" start="0s" end="3s" motion="dolly-in"></h6-shot>
+        <h6-keyframe target="crystal_wire" property="rotation" at="0s" value="15 0 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="crystal_wire" property="rotation" at="3s" value="45 200 20" easing="linear"></h6-keyframe>
+        <h6-keyframe target="knot_halftone" property="rotation" at="0s" value="10 -25 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="knot_halftone" property="rotation" at="3s" value="35 155 0" easing="linear"></h6-keyframe>
+        <h6-effect type="bloom" start="0s" end="3s" intensity="0.5"></h6-effect>
+        <h6-graphic
+          id="hud_2"
+          preset="lower-third"
+          start="0.2s"
+          end="2.8s"
+          title="WIREFRAME GLOW + HALFTONE"
+          subtitle="SUNSET-WAVES GLSL BACKDROP"
+          accent="#ff3e9d"
+          position="bottom-left"
+        ></h6-graphic>
+      </h6-timeline>
+    </h6-scene>
+
+    <h6-transition type="zoom-blur" duration="0.75s"></h6-transition>
+
+    <!-- Scene 3: Aurora Curtains + Holographic Hero Knot -->
+    <h6-scene id="aurora_finale" duration="3s" grade="cool">
+      <h6-backdrop id="bg_aurora" preset="aurora" color="#04111f" accent="#22d3ee" speed="1.15" intensity="1.2" scale="1.0"></h6-backdrop>
+
+      <h6-layer id="stage_3" kind="world">
+        <h6-prop id="hero_holo" src="procedural-knot.glb" class="mat-holographic" position="0 0.35 0.3" rotation="12 0 0" scale="1.4 1.4 1.4"></h6-prop>
+      </h6-layer>
+
+      <h6-camera id="cam_studio_3" position="0 1.25 4.8" look-at="0 1.0 0" lens="50" framing="custom"></h6-camera>
+      <h6-light id="key_3" type="studio" color="#e0f2fe" intensity="1.45" position="4 8 6" shadow="true"></h6-light>
+
+      <h6-timeline>
+        <h6-shot camera="cam_studio_3" start="0s" end="3s" motion="orbit"></h6-shot>
+        <h6-keyframe target="hero_holo" property="rotation" at="0s" value="12 0 0" easing="linear"></h6-keyframe>
+        <h6-keyframe target="hero_holo" property="rotation" at="3s" value="42 220 25" easing="linear"></h6-keyframe>
+        <h6-effect type="bloom" start="0s" end="3s" intensity="0.6"></h6-effect>
+        <h6-graphic
+          id="card_3"
+          preset="badge"
+          start="0.2s"
+          end="2.8s"
+          title="AURORA + HOLOGRAPHIC"
+          subtitle="MCP READY · DETERMINISTIC WEBGL2"
+          accent="#22d3ee"
+          position="top-right"
+        ></h6-graphic>
+      </h6-timeline>
+    </h6-scene>
+  </h6-film>
+</body>
+</html>

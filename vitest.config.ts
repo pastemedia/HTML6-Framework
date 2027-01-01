@@ -30,7 +30,8 @@ export default defineConfig({
       "@omega/html6-ai-sdk": path.join(root, "packages/ai-sdk/src/index.ts"),
       "@omega/html6-aiv": path.join(root, "packages/aiv/src/index.ts"),
       "@omega/html6-exporter": path.join(root, "packages/exporter/src/index.ts"),
-      "@omega/html6-cli": path.join(root, "packages/cli/src/index.ts")
+      "@omega/html6-cli": path.join(root, "packages/cli/src/index.ts"),
+      "@omega/html6-mcp": path.join(root, "packages/mcp/src/index.ts")
     }
   }
 });

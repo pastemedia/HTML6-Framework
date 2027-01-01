@@ -83,6 +83,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "h6-world",
       "h6-prop",
       "h6-matte",
+      "h6-backdrop",
       "h6-actor"
     ],
     attributes: {
@@ -98,7 +99,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "structure",
     description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-graphic", "h6-video", "h6-subtitle", "h6-include"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-backdrop", "h6-actor", "h6-effect", "h6-graphic", "h6-video", "h6-subtitle", "h6-include"],
     attributes: {
       ...COMMON_ATTRS,
       kind: {
@@ -107,6 +108,28 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
         values: ["sky", "matte", "world", "effects", "overlay"],
         description: "Logical render layer kind."
       }
+    }
+  },
+  {
+    tag: "h6-backdrop",
+    category: "stage",
+    description: "Zero-asset procedural WebGL2 GLSL shader backdrop driven deterministically by frame time and film seed.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      preset: {
+        type: "enum",
+        required: true,
+        values: ["portal", "constellation", "warp-field", "aurora", "liquid", "crt", "sunset-waves"],
+        description: "Procedural GLSL shader backdrop preset."
+      },
+      color: { type: "string", default: "#0b1026", description: "Primary backdrop hex color." },
+      accent: { type: "string", default: "#6366f1", description: "Secondary highlight/glow hex color." },
+      speed: { type: "number", default: 1, description: "Deterministic animation speed multiplier." },
+      intensity: { type: "number", default: 1, description: "Glow and contrast intensity multiplier [0..2]." },
+      scale: { type: "number", default: 1, description: "Spatial frequency/pattern scale [0.25..4]." },
+      opacity: { type: "number", default: 1, description: "Master backdrop opacity [0..1]." }
     }
   },
   {

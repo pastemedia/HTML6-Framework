@@ -62,6 +62,15 @@ export type LightPreset =
   | "spot"
   | "ambient";
 export type WeatherType = "clear" | "rain" | "snow" | "dust";
+export type BackdropPreset =
+  | "portal"
+  | "constellation"
+  | "warp-field"
+  | "aurora"
+  | "liquid"
+  | "crt"
+  | "sunset-waves";
+export type MaterialPreset = "glass" | "holographic" | "chrome" | "halftone" | "wireframe-glow";
 export type ColorGradePreset = "none" | "warm" | "cool" | "sepia" | "noir" | "vibrant";
 export type TransitionType =
   | "cut"
@@ -323,6 +332,19 @@ export interface VideoLayerIR {
   location?: SourceLocation;
 }
 
+export interface BackdropIR {
+  id: string;
+  preset: BackdropPreset;
+  color: string;
+  accent: string;
+  speed: number;
+  intensity: number;
+  scale: number;
+  opacity: number;
+  styles: ResolvedStyles;
+  location?: SourceLocation;
+}
+
 export interface SubtitleIR {
   id: string;
   track?: string;
@@ -362,6 +384,7 @@ export interface SceneNodeIR {
   effects: EffectIR[];
   graphics?: GraphicIR[];
   videos?: VideoLayerIR[];
+  backdrop?: BackdropIR;
   subtitles: SubtitleIR[];
   weather?: WeatherType;
   colorGrade?: ColorGradePreset;

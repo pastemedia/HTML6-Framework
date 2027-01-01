@@ -1,4 +1,5 @@
 export * from "./contract.js";
+export * from "./backdrop.js";
 export * from "./materials.js";
 export * from "./postprocess.js";
 export * from "./adapter.js";

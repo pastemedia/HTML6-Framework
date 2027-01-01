@@ -8,6 +8,8 @@ import {
   type AssetReferenceIR,
   type AudioBus,
   type AudioClipIR,
+  type BackdropIR,
+  type BackdropPreset,
   type CameraFraming,
   type CameraIR,
   type CameraMotion,
@@ -478,6 +480,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const effects: EffectIR[] = [];
     const graphics: GraphicIR[] = [];
     const videos: VideoLayerIR[] = [];
+    let backdrop: BackdropIR | undefined;
     const subtitles: SubtitleIR[] = [];
 
     const compileGraphicNode = (
@@ -585,9 +588,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         location: node.location
       });
       diagnostics.push(...cascade.diagnostics);
-      const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
 
       if (node.tag === "h6-world") {
+        const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
         const src = node.attrs.src ?? "";
         recordAsset(src, "model", itemId, node.location);
         const worldItem: WorldNodeIR = {
@@ -601,6 +604,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         targetLayer.items.push(worldItem);
         stageIds.add(itemId);
       } else if (node.tag === "h6-prop") {
+        const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
         const src = node.attrs.src ?? "";
         recordAsset(src, "model", itemId, node.location);
         let physics: PhysicsBodyIR | undefined;
@@ -644,6 +648,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         targetLayer.items.push(matteItem);
         stageIds.add(itemId);
       } else if (node.tag === "h6-actor") {
+        const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
         const src = node.attrs.src ?? "";
         recordAsset(src, "actor", itemId, node.location);
         const emotion = node.attrs.emotion ?? cascade.styles["--h6-emotion"];
@@ -694,6 +699,19 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         compileGraphicNode(node, itemId, cascade.styles);
       } else if (node.tag === "h6-video") {
         compileVideoNode(node, itemId, cascade.styles);
+      } else if (node.tag === "h6-backdrop") {
+        backdrop = {
+          id: itemId,
+          preset: ((node.attrs.preset ?? "aurora").trim() as BackdropPreset),
+          color: (node.attrs.color ?? "#0b1026").trim(),
+          accent: (node.attrs.accent ?? "#6366f1").trim(),
+          speed: Number.isFinite(Number(node.attrs.speed ?? 1)) ? Number(node.attrs.speed ?? 1) : 1,
+          intensity: Math.max(0, Math.min(2.5, Number(node.attrs.intensity ?? 1))),
+          scale: Math.max(0.25, Math.min(4, Number(node.attrs.scale ?? 1))),
+          opacity: Math.max(0, Math.min(1, Number(node.attrs.opacity ?? 1))),
+          styles: cascade.styles,
+          location: node.location
+        };
       }
     };
 
@@ -706,7 +724,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       return existing;
     };
 
-    // Pass 1: layers, stage items, cameras, lights, standalone effects/graphics/videos/subtitles
+    // Pass 1: layers, stage items, cameras, lights, standalone effects/graphics/videos/subtitles/backdrops
     const timelines: ParsedElementNode[] = [];
     for (const sc of child.children) {
       if (sc.tag === "h6-timeline") {
@@ -753,7 +771,13 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
-      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect" || sc.tag === "h6-graphic" || sc.tag === "h6-video") {
+      if (
+        sc.tag === "h6-subtitle" ||
+        sc.tag === "h6-effect" ||
+        sc.tag === "h6-graphic" ||
+        sc.tag === "h6-video" ||
+        sc.tag === "h6-backdrop"
+      ) {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
@@ -1127,6 +1151,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       effects,
       ...(graphics.length > 0 ? { graphics } : {}),
       ...(videos.length > 0 ? { videos } : {}),
+      ...(backdrop ? { backdrop } : {}),
       subtitles,
       ...(weather && weather !== "clear" ? { weather } : {}),
       ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),

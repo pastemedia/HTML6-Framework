@@ -1,0 +1,36 @@
+{
+  "name": "@omega/html6-mcp",
+  "version": "0.1.0",
+  "description": "Local Model Context Protocol (MCP) stdio server for Omega HTML6 Framework — component/shader catalog, validation, compilation, frame inspection, surgical patching, and headless frame rendering",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "h6-mcp": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "clean": "rm -rf dist *.tsbuildinfo"
+  },
+  "dependencies": {
+    "@omega/html6-ir": "workspace:*",
+    "@omega/html6-components": "workspace:*",
+    "@omega/html6-utilities": "workspace:*",
+    "@omega/html6-compiler": "workspace:*",
+    "@omega/html6-timeline": "workspace:*",
+    "@omega/html6-camera": "workspace:*",
+    "@omega/html6-ai-sdk": "workspace:*",
+    "@omega/html6-exporter": "workspace:*"
+  }
+}

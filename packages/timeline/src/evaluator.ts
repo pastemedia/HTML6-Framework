@@ -4,6 +4,7 @@ import {
   isFrameInRange,
   sha256String,
   type ActionIR,
+  type BackdropIR,
   type ColorGradePreset,
   type DialogueIR,
   type EffectIR,
@@ -11,6 +12,7 @@ import {
   type KeyframeIR,
   type KeyframeProperty,
   type LoopMode,
+  type MaterialPreset,
   type SceneIR,
   type SceneNodeIR,
   type ShotIR,
@@ -42,6 +44,7 @@ export interface EvaluatedObjectState {
   opacity: number;
   roughness?: number;
   metalness?: number;
+  materialPreset?: MaterialPreset;
   costume?: string;
   matteDepth?: number;
   matteParallax?: number;
@@ -107,6 +110,7 @@ export interface EvaluatedFrameState {
   activeEffects: EffectIR[];
   activeGraphics: ActiveGraphicState[];
   activeVideos: ActiveVideoState[];
+  backdrop?: BackdropIR;
   weather: WeatherType;
   colorGrade: ColorGradePreset;
   fogDensity?: number;
@@ -294,6 +298,15 @@ export function evaluateSceneAtLocalFrame(
       let opacity = Number(item.styles["--h6-opacity"] ?? 1);
       const roughnessRaw = item.styles["--h6-roughness"];
       const metalnessRaw = item.styles["--h6-metalness"];
+      const matPresetRaw = item.styles["--h6-material-preset"];
+      const materialPreset =
+        matPresetRaw === "glass" ||
+        matPresetRaw === "holographic" ||
+        matPresetRaw === "chrome" ||
+        matPresetRaw === "halftone" ||
+        matPresetRaw === "wireframe-glow"
+          ? matPresetRaw
+          : undefined;
       let emotion = item.kind === "actor" ? item.emotion ?? "neutral" : "neutral";
       let lookAtTarget = item.kind === "actor" ? item.lookAtTarget : undefined;
 
@@ -370,6 +383,7 @@ export function evaluateSceneAtLocalFrame(
         opacity,
         ...(roughnessRaw !== undefined ? { roughness: Number(roughnessRaw) } : {}),
         ...(metalnessRaw !== undefined ? { metalness: Number(metalnessRaw) } : {}),
+        ...(materialPreset ? { materialPreset } : {}),
         ...(item.kind === "actor" && item.costume ? { costume: item.costume } : {}),
         ...(item.kind === "matte"
           ? {
@@ -487,6 +501,7 @@ export function evaluateSceneAtLocalFrame(
     activeEffects,
     activeGraphics,
     activeVideos,
+    ...(scene.backdrop ? { backdrop: scene.backdrop } : {}),
     weather: scene.weather ?? "clear",
     colorGrade: scene.colorGrade ?? "none",
     ...(fogDensity !== undefined && Number.isFinite(fogDensity) ? { fogDensity } : {}),

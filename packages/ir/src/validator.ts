@@ -67,6 +67,7 @@ const sceneIRSchema = {
           effects: { type: "array" },
           graphics: { type: "array" },
           videos: { type: "array" },
+          backdrop: { type: "object" },
           subtitles: { type: "array" },
           weather: { enum: ["clear", "rain", "snow", "dust"] },
           colorGrade: { enum: ["none", "warm", "cool", "sepia", "noir", "vibrant"] },

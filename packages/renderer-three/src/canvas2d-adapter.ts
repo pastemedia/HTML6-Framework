@@ -169,12 +169,18 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
 
     const isTransparent = this.transparent || Boolean(ir.film.transparent);
 
-    // Sky & ground backdrop
+    // Sky & ground / procedural backdrop fallback
     if (this.aovMode === "depth" || this.aovMode === "objectId" || this.aovMode === "alpha") {
       ctx.fillStyle = "#000000";
       ctx.fillRect(0, 0, this.width, this.height);
     } else if (isTransparent) {
       ctx.clearRect(0, 0, this.width, this.height);
+    } else if (state.backdrop) {
+      const bgGrad = ctx.createLinearGradient(0, 0, this.width, this.height);
+      bgGrad.addColorStop(0, state.backdrop.color || "#0b1026");
+      bgGrad.addColorStop(1, state.backdrop.accent || "#6366f1");
+      ctx.fillStyle = bgGrad;
+      ctx.fillRect(0, 0, this.width, this.height);
     } else {
       const horizonY = Math.round(this.height * (0.48 - fwd[1] * 0.6));
       const skyGrad = ctx.createLinearGradient(0, 0, 0, Math.max(1, horizonY));

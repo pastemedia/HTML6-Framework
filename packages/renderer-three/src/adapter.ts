@@ -3,7 +3,7 @@ import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js"
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import * as SkeletonUtils from "three/examples/jsm/utils/SkeletonUtils.js";
-import type { AABB, LightIR, SceneIR, SceneNodeIR, Vec3, WeatherType } from "@omega/html6-ir";
+import type { AABB, LightIR, MaterialPreset, SceneIR, SceneNodeIR, Vec3, WeatherType } from "@omega/html6-ir";
 import {
   computeFrameStateHash,
   createSeededRng,
@@ -32,6 +32,7 @@ import {
 } from "@omega/html6-compositor";
 import type { ThemePack } from "@omega/html6-themes";
 import type { AssetResolver } from "@omega/html6-assets";
+import { createProceduralBackdropMesh, updateProceduralBackdropMesh } from "./backdrop.js";
 import { applyPerFrameMaterialState, applyThemeToObject } from "./materials.js";
 import { isShaderTransition, WebGL2PostProcessor } from "./postprocess.js";
 import type {
@@ -71,6 +72,7 @@ interface InstantiatedSceneObject {
     rightLower?: THREE.Object3D;
   };
   costume?: string;
+  materialPreset?: MaterialPreset;
   mixer?: THREE.AnimationMixer;
   clips: Map<string, THREE.AnimationClip>;
   morphMeshes: THREE.Mesh[];
@@ -138,6 +140,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private scene: THREE.Scene | undefined;
   private camera: THREE.PerspectiveCamera | undefined;
   private skyDome: THREE.Mesh | undefined;
+  private backdropMesh: THREE.Mesh | undefined;
   private weatherPoints: THREE.Points | undefined;
   private weatherSeeds: Float32Array | undefined;
   private ktx2Loader: KTX2Loader | undefined;
@@ -259,6 +262,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.skyDome = createSkyDome(options.theme);
     this.skyDome.visible = !this.transparent;
     this.scene.add(this.skyDome);
+
+    this.backdropMesh = createProceduralBackdropMesh(this.graphPlan.width, this.graphPlan.height);
+    this.scene.add(this.backdropMesh);
 
     const wGeo = new THREE.BufferGeometry();
     wGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(WEATHER_PARTICLE_COUNT * 3), 3));
@@ -428,7 +434,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     id: string,
     matteW = 36,
     matteH = 20,
-    matteTex?: THREE.Texture
+    matteTex?: THREE.Texture,
+    srcHint = ""
   ): THREE.Object3D {
     const group = new THREE.Group();
     group.name = id;
@@ -465,12 +472,30 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       head.position.y = 1.55;
       group.add(body, head);
     } else {
-      const box = new THREE.Mesh(
-        new THREE.BoxGeometry(1, 1, 1),
+      const lower = srcHint.toLowerCase();
+      let geo: THREE.BufferGeometry;
+      let yOffset = 0.5;
+      if (lower.includes("procedural-knot") || lower.includes("torus-knot")) {
+        geo = new THREE.TorusKnotGeometry(0.58, 0.19, 96, 20);
+        yOffset = 0.85;
+      } else if (lower.includes("procedural-torus")) {
+        geo = new THREE.TorusGeometry(0.62, 0.24, 24, 64);
+        yOffset = 0.85;
+      } else if (lower.includes("procedural-sphere")) {
+        geo = new THREE.SphereGeometry(0.62, 48, 36);
+        yOffset = 0.68;
+      } else if (lower.includes("procedural-icosahedron") || lower.includes("procedural-crystal")) {
+        geo = new THREE.IcosahedronGeometry(0.66, 0);
+        yOffset = 0.72;
+      } else {
+        geo = new THREE.BoxGeometry(1, 1, 1);
+      }
+      const mesh = new THREE.Mesh(
+        geo,
         new THREE.MeshStandardMaterial({ color: "#d97757", roughness: 0.7 })
       );
-      box.position.y = 0.5;
-      group.add(box);
+      mesh.position.y = yOffset;
+      group.add(mesh);
     }
     return group;
   }
@@ -571,6 +596,16 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           const clips = new Map<string, THREE.AnimationClip>();
           let bounds: AABB = { min: [-0.5, 0, -0.5], max: [0.5, 1.7, 0.5] };
 
+          const matPresetRaw = item.styles["--h6-material-preset"];
+          const materialPreset: MaterialPreset | undefined =
+            matPresetRaw === "glass" ||
+            matPresetRaw === "holographic" ||
+            matPresetRaw === "chrome" ||
+            matPresetRaw === "halftone" ||
+            matPresetRaw === "wireframe-glow"
+              ? matPresetRaw
+              : undefined;
+
           if (item.kind === "matte") {
             const matteTex = await this.loadMatteTexture(item.src);
             root = this.createFallbackMesh("matte", item.id, item.width, item.height, matteTex);
@@ -583,10 +618,10 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
                 clips.set(clip.name.toLowerCase(), clip);
               }
             } else {
-              root = this.createFallbackMesh(item.kind, item.id);
+              root = this.createFallbackMesh(item.kind, item.id, 36, 20, undefined, item.src);
             }
             const costume = item.kind === "actor" ? item.costume : undefined;
-            applyThemeToObject(root, this.theme, costume);
+            applyThemeToObject(root, this.theme, costume, materialPreset);
           }
 
           const morphMeshes: THREE.Mesh[] = [];
@@ -623,6 +658,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
             ...(secondaryNodes.length > 0 ? { secondaryNodes } : {}),
             ...(legRig.leftUpper || legRig.rightUpper ? { legRig } : {}),
             ...(item.kind === "actor" && item.costume ? { costume: item.costume } : {}),
+            ...(materialPreset ? { materialPreset } : {}),
             ...(mixer ? { mixer } : {}),
             clips,
             morphMeshes,
@@ -700,7 +736,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     for (const objMap of this.sceneObjects.values()) {
       for (const inst of objMap.values()) {
         if (inst.kind !== "matte") {
-          applyThemeToObject(inst.root, theme, inst.costume);
+          applyThemeToObject(inst.root, theme, inst.costume, inst.materialPreset);
         }
       }
     }
@@ -843,9 +879,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         evalObj.transform.scale[2]
       );
 
-      // Always apply & reset opacity/roughness/metalness so backward seeking never leaks state
+      // Always apply & reset opacity/roughness/metalness/shader-time so backward seeking never leaks state
       if (inst.kind !== "matte") {
-        applyPerFrameMaterialState(inst.root, evalObj.opacity, evalObj.roughness, evalObj.metalness);
+        applyPerFrameMaterialState(inst.root, evalObj.opacity, evalObj.roughness, evalObj.metalness, state.timeSeconds);
       }
 
       // Skeletal animation evaluation honoring exact loop mode (once/repeat/pingpong) and additive blending
@@ -992,10 +1028,24 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     if (this.aovMode === "beauty") {
       if (isTransparent) {
         if (this.skyDome) this.skyDome.visible = false;
+        if (this.backdropMesh) this.backdropMesh.visible = false;
         scene.background = null;
         scene.fog = null;
         this.renderer.setClearColor(0x000000, 0);
+      } else if (state.backdrop && this.backdropMesh) {
+        if (this.skyDome) this.skyDome.visible = false;
+        scene.background = null;
+        this.backdropMesh.visible = true;
+        updateProceduralBackdropMesh(
+          this.backdropMesh,
+          state.backdrop,
+          state.sceneLocalSeconds,
+          state.seed,
+          this.glCanvas?.width ?? this.width,
+          this.glCanvas?.height ?? this.height
+        );
       } else {
+        if (this.backdropMesh) this.backdropMesh.visible = false;
         if (this.skyDome) this.skyDome.visible = true;
       }
       scene.overrideMaterial = null;
@@ -1039,6 +1089,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     const prevBg = scene.background;
     const prevFog = scene.fog;
     if (this.skyDome) this.skyDome.visible = false;
+    if (this.backdropMesh) this.backdropMesh.visible = false;
     scene.background = new THREE.Color(this.aovMode === "motion" ? "#808080" : "#000000");
     scene.fog = null;
 
@@ -1330,6 +1381,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.videoManager.dispose();
     this.skyDome?.geometry.dispose();
     if (this.skyDome?.material instanceof THREE.Material) this.skyDome.material.dispose();
+    this.backdropMesh?.geometry.dispose();
+    if (this.backdropMesh?.material instanceof THREE.Material) this.backdropMesh.material.dispose();
+    this.backdropMesh = undefined;
     this.weatherPoints?.geometry.dispose();
     if (this.weatherPoints?.material instanceof THREE.Material) this.weatherPoints.material.dispose();
     this.depthMat.dispose();

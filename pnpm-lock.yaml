@@ -291,6 +291,33 @@ importers:
         specifier: ^3.0.1
         version: 3.0.1(ajv@8.21.0)
 
+  packages/mcp:
+    dependencies:
+      '@omega/html6-ai-sdk':
+        specifier: workspace:*
+        version: link:../ai-sdk
+      '@omega/html6-camera':
+        specifier: workspace:*
+        version: link:../camera
+      '@omega/html6-compiler':
+        specifier: workspace:*
+        version: link:../compiler
+      '@omega/html6-components':
+        specifier: workspace:*
+        version: link:../components
+      '@omega/html6-exporter':
+        specifier: workspace:*
+        version: link:../exporter
+      '@omega/html6-ir':
+        specifier: workspace:*
+        version: link:../ir
+      '@omega/html6-timeline':
+        specifier: workspace:*
+        version: link:../timeline
+      '@omega/html6-utilities':
+        specifier: workspace:*
+        version: link:../utilities
+
   packages/renderer-three:
     dependencies:
       '@omega/html6-actors':

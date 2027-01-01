@@ -24,7 +24,8 @@
     "generate:sbom": "node packages/cli/dist/index.js sbom --out artifacts/sbom.json",
     "release:sign": "tsx scripts/sign-release.ts",
     "verify:60s": "tsx scripts/verify-60s-reference.ts",
-    "html6": "node packages/cli/dist/index.js"
+    "html6": "node packages/cli/dist/index.js",
+    "h6-mcp": "node packages/mcp/dist/cli.js"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
