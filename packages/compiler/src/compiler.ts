@@ -60,10 +60,16 @@ import { parseCssRules, parseInlineStyle } from "./css-parser.js";
 import { parseDomElement, parseHtml6Document, type ParsedDocument, type ParsedElementNode } from "./parser.js";
 import { desugarShorthandHtml6 } from "./shorthand.js";
 import { expandHtml6Templates, extractGraphicImageUris, sanitizeGraphicMarkup } from "./templates.js";
+import { transpileKineIrToHtml6, transpileKineToHtml6 } from "./kine.js";
+import { transpileVslToHtml6 } from "./vsl.js";
 
 export interface CompileOptions {
   file?: string;
   css?: string;
+  /** Source authoring language (auto-detected from `file` extension `.vsl`, `.kine`, or `kine.ir.json`). */
+  language?: "html6" | "vsl" | "kine";
+  /** Optional synchronous local resolver for VSL `motion { src: asset("*.kine" | "*.json") }` references. */
+  resolveKine?: (src: string) => string | undefined;
   /** Optional synchronous local stylesheet resolver for <link rel="stylesheet" href="..."> */
   resolveStylesheet?: (href: string) => string | undefined;
   /** Optional synchronous local sub-composition resolver for <h6-include src="..."> */
@@ -1404,7 +1410,39 @@ function parseSafeFrames(
 
 export function compileHtml6(input: string | Element, options: CompileOptions = {}): CompileResult {
   if (typeof input === "string") {
-    const expanded = expandHtml6Templates(input, {
+    let rawSource = input;
+    const preDiagnostics: Diagnostic[] = [];
+    const fileLower = options.file?.toLowerCase() ?? "";
+    const lang =
+      options.language ??
+      (fileLower.endsWith(".vsl")
+        ? "vsl"
+        : fileLower.endsWith(".kine") || fileLower.endsWith("kine.ir.json") || fileLower.endsWith(".kine.ir.json")
+          ? "kine"
+          : "html6");
+
+    if (lang === "vsl") {
+      const transpiled = transpileVslToHtml6(input, {
+        ...(options.file ? { file: options.file } : {}),
+        ...(options.resolveKine ? { resolveKine: options.resolveKine } : {})
+      });
+      preDiagnostics.push(...transpiled.diagnostics);
+      if (!transpiled.ok) {
+        return { ok: false, diagnostics: preDiagnostics, usedClasses: [], compiledCss: "" };
+      }
+      rawSource = transpiled.html;
+    } else if (lang === "kine") {
+      const transpiled = input.trim().startsWith("{")
+        ? transpileKineIrToHtml6(input, options.file ? { file: options.file } : {})
+        : transpileKineToHtml6(input, options.file ? { file: options.file } : {});
+      preDiagnostics.push(...transpiled.diagnostics);
+      if (!transpiled.ok) {
+        return { ok: false, diagnostics: preDiagnostics, usedClasses: [], compiledCss: "" };
+      }
+      rawSource = transpiled.html;
+    }
+
+    const expanded = expandHtml6Templates(rawSource, {
       ...(options.variables ? { variables: options.variables } : {}),
       ...(options.resolveInclude ? { resolveInclude: options.resolveInclude } : {}),
       offline: options.offline ?? true,
@@ -1416,7 +1454,7 @@ export function compileHtml6(input: string | Element, options: CompileOptions = 
       ...options,
       ...(Object.keys(expanded.variables).length > 0 ? { variables: expanded.variables } : {})
     });
-    const mergedDiagnostics = [...expanded.diagnostics, ...res.diagnostics];
+    const mergedDiagnostics = [...preDiagnostics, ...expanded.diagnostics, ...res.diagnostics];
     const hasTemplateErr = expanded.diagnostics.some((d) => d.severity === "error");
     return {
       ...res,

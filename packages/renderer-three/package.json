@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-renderer-three",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Capability-negotiated Three.js WebGL2 renderer adapter",
   "license": "MIT",
   "type": "module",

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fpsToFloat, migrateIR, sha256Bytes, type AssetLockfile } from "@omega/html6-ir";
-import { compileHtml6 } from "@omega/html6-compiler";
+import { compileHtml6, transpileKineIrToHtml6, transpileKineToHtml6, transpileVslToHtml6 } from "@omega/html6-compiler";
 import {
   auditAssetLockfile,
   exportSRT,
@@ -438,6 +438,8 @@ const ALL_COMMANDS = [
   "unpack",
   "inspect",
   "screenplay",
+  "import-vsl",
+  "import-kine",
   "subtitles",
   "migrate",
   "audit",
@@ -461,7 +463,8 @@ export async function runCli(argv: string[]): Promise<CliResult> {
     ...(transparentFlag ? { transparent: true } : {}),
     ...(hasVars ? { variables } : {}),
     resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm)),
-    resolveInclude: createLocalIncludeResolver(path.dirname(absFilm))
+    resolveInclude: createLocalIncludeResolver(path.dirname(absFilm)),
+    resolveKine: createLocalIncludeResolver(path.dirname(absFilm))
   });
 
   const emit = (exitCode: number, data: unknown, text: string): CliResult => ({
@@ -472,20 +475,22 @@ export async function runCli(argv: string[]): Promise<CliResult> {
 
   if (!command || command === "--help" || command === "-h" || command === "help") {
     const help = [
-      "Omega HTML6 Framework CLI (v0.1.0) — independent framework, not a browser standard",
+      "Omega HTML6 Framework CLI (v0.2.0) — independent framework, not a browser standard",
       "",
       "Usage: html6 <command> [args] [--json] [--shorthand] [--var key=val] [--transparent]",
       "",
       "Commands:",
       "  init [dir]                       Scaffold a local offline HTML6 film project",
-      "  validate <film.html>             Validate markup, schemas, CSS cascade, and shot continuity",
-      "  compile <film.html>              Compile HTML6 film to scene.ir.json and tree-shaken CSS",
+      "  validate <film.html|.vsl|.kine>  Validate markup, schemas, CSS cascade, and shot continuity",
+      "  compile <film.html|.vsl|.kine>   Compile HTML6/VSL/Kine film to scene.ir.json and tree-shaken CSS",
       "  preview <film.html>              Start CSP-enforced local preview server with interactive player",
       "  render <film.html>               Render PNG frames or encode MP4/WebM/MOV offline (--transparent, --tiled, --var)",
       "  pack <film.html>                 Pack film and locked assets into a secure .aiv archive",
       "  unpack <film.aiv>                Verify SHA-256 integrity and safely unpack an .aiv archive",
       "  inspect <film.html|.aiv>         Inspect scenes, shots, assets, duration, and hashes",
       "  screenplay <script.md>           Compile screenplay markdown into a validated HTML6 film",
+      "  import-vsl <file.vsl>            Transpile a VSL (Video Styling Language) film to HTML6",
+      "  import-kine <file.kine|.json>    Transpile a Kine source or KineIR v1 JSON to HTML6",
       "  subtitles <film.html>            Export WebVTT or SRT subtitle tracks from film dialogue",
       "  migrate <scene.ir.json>          Migrate legacy Scene IR JSON to current schema version",
       "  audit <film.html>                Run release-gate audit (validation, continuity, licenses, budgets)",
@@ -493,7 +498,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       "  sbom [--out sbom.json]           Generate CycloneDX 1.5 JSON SBOM for workspace & dependencies",
       "  doctor                           Verify local Node, Chrome WebGL2, and FFmpeg environment"
     ].join("\n");
-    return emit(0, { version: "0.1.0", commands: ALL_COMMANDS }, help);
+    return emit(0, { version: "0.2.0", commands: ALL_COMMANDS }, help);
   }
 
   try {
@@ -740,6 +745,69 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         outPath
           ? `Compiled screenplay (${compiled.scenes.length} scene(s)) -> ${outPath}`
           : compiled.html
+      );
+    }
+
+    if (command === "import-vsl") {
+      const vslPath = positional[0];
+      if (!vslPath || !fs.existsSync(vslPath)) {
+        return emit(2, { ok: false, error: "VSL file not found." }, "Error: VSL file not found.");
+      }
+      const absVsl = path.resolve(vslPath);
+      const source = fs.readFileSync(absVsl, "utf8");
+      const transpiled = transpileVslToHtml6(source, {
+        file: absVsl,
+        resolveKine: createLocalIncludeResolver(path.dirname(absVsl))
+      });
+      const outPath = flags.out || flags.output ? path.resolve(String(flags.out ?? flags.output)) : undefined;
+      if (outPath) {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, transpiled.html);
+      }
+      return emit(
+        transpiled.ok ? 0 : 1,
+        {
+          ok: transpiled.ok,
+          videoId: transpiled.videoId,
+          scenes: transpiled.scenes.length,
+          audio: transpiled.audio.length,
+          ...(outPath ? { output: outPath } : { html: transpiled.html }),
+          diagnostics: transpiled.diagnostics
+        },
+        outPath
+          ? `Imported VSL (${transpiled.scenes.length} scene(s)) -> ${outPath}`
+          : transpiled.html
+      );
+    }
+
+    if (command === "import-kine") {
+      const kinePath = positional[0];
+      if (!kinePath || !fs.existsSync(kinePath)) {
+        return emit(2, { ok: false, error: "Kine file not found." }, "Error: Kine file not found.");
+      }
+      const absKine = path.resolve(kinePath);
+      const source = fs.readFileSync(absKine, "utf8");
+      const transpiled = source.trim().startsWith("{")
+        ? transpileKineIrToHtml6(source, { file: absKine })
+        : transpileKineToHtml6(source, { file: absKine });
+      const outPath = flags.out || flags.output ? path.resolve(String(flags.out ?? flags.output)) : undefined;
+      if (outPath) {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, transpiled.html);
+      }
+      return emit(
+        transpiled.ok ? 0 : 1,
+        {
+          ok: transpiled.ok,
+          project: transpiled.project.name,
+          scenes: transpiled.scenes.length,
+          effects: transpiled.effects.length,
+          ...(outPath ? { output: outPath } : { html: transpiled.html }),
+          diagnostics: transpiled.diagnostics
+        },
+        outPath
+          ? `Imported Kine (${transpiled.scenes.length} scene(s), ${transpiled.effects.length} effect(s)) -> ${outPath}`
+          : transpiled.html
       );
     }
 

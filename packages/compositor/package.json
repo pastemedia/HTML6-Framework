@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-compositor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Render pass graph, pass cache hashing, AOV descriptors, tiled export, sanitized overlays",
   "license": "MIT",
   "type": "module",

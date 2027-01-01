@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-utilities",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Bootstrap-style --h6-* CSS utility families, strict cascade engine, CSS tree-shaker",
   "license": "MIT",
   "type": "module",

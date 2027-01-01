@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-monorepo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Omega HTML6 Framework — declarative HTML/CSS cinematic authoring framework (independent framework, not a browser standard)",
   "license": "MIT",

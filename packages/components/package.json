@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-components",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "HTML6 h6-* component registry, TypeScript & AI schema codegen",
   "license": "MIT",
   "type": "module",

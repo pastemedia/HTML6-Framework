@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-audio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "48kHz stereo PCM offline multi-bus audio mixer and WAV codec",
   "license": "MIT",
   "type": "module",

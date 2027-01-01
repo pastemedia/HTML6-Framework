@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Local Model Context Protocol (MCP) stdio server for Omega HTML6 Framework — component/shader catalog, validation, compilation, frame inspection, surgical patching, and headless frame rendering",
   "license": "MIT",
   "type": "module",

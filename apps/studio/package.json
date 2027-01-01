@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-studio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Tauri-ready HTML6 visual studio shell",
   "license": "MIT",

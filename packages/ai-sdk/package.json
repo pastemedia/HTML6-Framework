@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-ai-sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AI-native authoring tools, surgical scene patcher, continuity critic",
   "license": "MIT",
   "type": "module",

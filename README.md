@@ -1,4 +1,4 @@
-# Omega HTML6 Framework (`@omega/html6`)
+# Omega HTML6 Framework (`@omega/html6` · `v0.2.0`)
 
 > **Write films like websites.**
 
@@ -10,6 +10,7 @@ HTML6 turns reusable 3D/2.5D assets, camera presets, skeletal animation clips, s
 
 ## Features
 
+- **VSL & Kine Language Support (New in `v0.2.0`)** — Zero-dependency transpilers and compiler auto-detection for **[VSL (`pastemedia/vsl-lang`)](https://github.com/pastemedia/vsl-lang)** (`.vsl`) and **[Kine (`pastemedia/kine-lang`)](https://github.com/pastemedia/kine-lang)** (`.kine` and `KineIR v1` `kine.ir.json`), including VSL `motion { src: asset("*.kine"); target: ... }` bridges.
 - **Declarative Film Markup & CSS Utilities** — Author entire videos with `<h6-film>`, `<h6-scene>`, `<h6-timeline>`, `<h6-camera>`, `<h6-actor>`, `<h6-graphic>`, `<h6-cutout>`, `<h6-backdrop>`, `<h6-effect>`, `<h6-transition>`, and `<h6-audio>` plus tree-shakeable `--h6-*` utility classes, `<h6-include>` / `<h6-var>` templates, and shorthand aliases.
 - **Deterministic Frame-Accurate Timeline** — Integer-frame evaluation, rational FPS math, seeded PRNG, easing curves including damped harmonic **spring physics** (`easing="spring"`), **posterized stop-motion timing** (`posterize-fps`), and **BPM beat timing** (`bpm`, `b`/`beat` duration units, `--h6-beat` / `--h6-beat-pulse` CSS vars, `{{beat}}` token).
 - **20 `<h6-graphic>` Presets** — Sandboxed, zero-JS SVG/XHTML `<foreignObject>` motion graphics with deterministic CSS `@keyframes` frame-locking, staggered `animation-delay` / `--h6-delay` preservation, auto-inlined local/`asset:` images, and declarative SVG Trim-Paths (`data-h6-draw`):
@@ -182,6 +183,28 @@ Render the included zero-asset procedural shader showcase featuring `<h6-backdro
 pnpm html6 render examples/shader-studio/film.html --format mp4 --output output/shader-studio.mp4
 ```
 
+### 8. VSL & Kine Interop (`v0.2.0`)
+
+Directly validate, compile, or import **[VSL (`pastemedia/vsl-lang`)](https://github.com/pastemedia/vsl-lang)** `.vsl` films and **[Kine (`pastemedia/kine-lang`)](https://github.com/pastemedia/kine-lang)** `.kine` / `kine.ir.json` files:
+
+```bash
+pnpm html6 import-vsl film.vsl --out film.html
+pnpm html6 import-kine motion.kine --out film.html
+pnpm html6 import-kine dist/kine.ir.json --out film.html
+pnpm html6 validate film.vsl
+pnpm html6 compile motion.kine --out output/kine-film
+```
+
+Programmatic usage via `@omega/html6-compiler`:
+
+```ts
+import { compileHtml6, transpileVslToHtml6, transpileKineToHtml6, transpileKineIrToHtml6 } from "@omega/html6-compiler";
+
+const compiledVsl = compileHtml6(vslSource, { file: "film.vsl", resolveKine });
+const compiledKine = compileHtml6(kineSource, { file: "motion.kine" });
+const compiledKineIr = compileHtml6(kineIrJson, { file: "kine.ir.json" });
+```
+
 ### Bundled Examples
 
 - `examples/quick-start/film.html` — 10-second reference film
@@ -202,14 +225,16 @@ Run via `pnpm html6 <command>` (or `html6` when installed):
 | Command | Description |
 | :--- | :--- |
 | `html6 init [dir]` | Scaffold a local offline HTML6 film project |
-| `html6 validate <film.html>` | Validate markup, schemas, CSS cascade, and shot continuity |
-| `html6 compile <film.html>` | Compile HTML6 film to `scene.ir.json` and tree-shaken CSS |
+| `html6 validate <film.html\|.vsl\|.kine>` | Validate markup, schemas, CSS cascade, and shot continuity |
+| `html6 compile <film.html\|.vsl\|.kine>` | Compile HTML6/VSL/Kine film to `scene.ir.json` and tree-shaken CSS |
 | `html6 preview <film.html>` | Start CSP-enforced local preview server with interactive player |
 | `html6 render <film.html>` | Render PNG frames or encode MP4 / WebM / MOV offline (`--transparent`, `--tiled`, `--var`) |
 | `html6 pack <film.html>` | Pack film and locked assets into a secure `.aiv` archive |
 | `html6 unpack <film.aiv>` | Verify SHA-256 integrity and safely unpack an `.aiv` archive |
 | `html6 inspect <film.html\|.aiv>` | Inspect scenes, shots, assets, duration, and hashes |
 | `html6 screenplay <script.md>` | Compile screenplay markdown into a validated HTML6 film |
+| `html6 import-vsl <file.vsl>` | Transpile a VSL (Video Styling Language) film to HTML6 |
+| `html6 import-kine <file.kine\|.json>` | Transpile a Kine source or `KineIR v1` JSON to HTML6 |
 | `html6 subtitles <film.html>` | Export WebVTT or SRT subtitle tracks from film dialogue |
 | `html6 migrate <scene.ir.json>` | Migrate legacy Scene IR JSON to current schema version |
 | `html6 audit <film.html>` | Run release-gate audit (validation, continuity, licenses, budgets) |

@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-actors",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Actor manifests, normalized humanoid skeleton mapping, lip-sync visemes, multilingual subtitles",
   "license": "MIT",
   "type": "module",

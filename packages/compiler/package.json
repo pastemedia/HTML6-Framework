@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-compiler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Declarative HTML6 + CSS parser, validator, and IR compiler",
   "license": "MIT",
   "type": "module",

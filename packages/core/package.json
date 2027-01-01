@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Omega HTML6 Framework public JavaScript SDK and browser runtime",
   "license": "MIT",
   "type": "module",

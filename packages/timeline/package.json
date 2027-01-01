@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-timeline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Deterministic integer-frame timeline evaluator, seeded PRNG, interpolation, blending",
   "license": "MIT",
   "type": "module",

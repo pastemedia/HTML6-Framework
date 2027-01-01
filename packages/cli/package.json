@@ -1,6 +1,6 @@
 {
   "name": "@omega/html6-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "HTML6 CLI: init, validate, compile, preview, render, pack, inspect, doctor",
   "license": "MIT",
   "type": "module",
