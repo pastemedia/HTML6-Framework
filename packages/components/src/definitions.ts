@@ -487,10 +487,13 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
           "mascot",
           "map-route",
           "glass-sheet",
-          "chat-thread"
+          "chat-thread",
+          "layer-stack",
+          "hierarchy-tree",
+          "blueprint-callout"
         ],
         default: "custom",
-        description: "Built-in motion graphics, kinetic typography, 2D explainer, Apple-style UI/Maps, or chat-thread preset, or custom HTML/SVG."
+        description: "Built-in motion graphics, kinetic typography, 2D/structure explainer, Apple-style UI/Maps, or chat-thread preset, or custom HTML/SVG."
       },
       title: { type: "string", description: "Primary title text for built-in presets (separate items/beats with '|')." },
       subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets (separate card labels with '|')." },

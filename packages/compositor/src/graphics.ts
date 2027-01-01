@@ -1122,6 +1122,205 @@ export function buildGraphicSvgDataUrl(
           </div>
         </div>
       </div>`;
+  } else if (graphic.preset === "layer-stack") {
+    // Isometric / 3D-tilted exploded layer stack (architecture / system breakdown)
+    const rawTitle = String(graphic.props.title ?? "");
+    const rawLayers = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const items = rawLayers.length > 0 ? rawLayers : ["UI", "API", "ENGINE", "DATA"];
+    const staggerSec = Math.max(0.08, Number(graphic.props.stagger ?? 0.16));
+    const highlightIdx =
+      graphic.props.highlight !== undefined
+        ? Math.min(items.length - 1, Math.max(0, Number(graphic.props.highlight)))
+        : 0;
+    const bgCol = String(graphic.props.bg ?? "#090d16");
+    const fgCol = String(graphic.props.color ?? "#f8fafc");
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+    const explodeT = easeInOutExpo(Math.max(0, Math.min(1, elapsedSeconds / Math.max(0.6, durationSeconds * 0.55))));
+    const plateW = Math.round(Math.min(width * 0.42, height * 0.58));
+    const plateH = Math.round(plateW * 0.48);
+    const gapY = Math.round((24 + explodeT * 58) * s);
+    const startOffsetY = -((items.length - 1) * gapY) / 2;
+
+    const platesHtml = items
+      .map((label, idx) => {
+        const localT = Math.max(0, Math.min(1, (elapsedSeconds - idx * staggerSec) / 0.4));
+        const pop = easeOutBack(localT);
+        const isHi = idx === highlightIdx;
+        const yPos = (startOffsetY + idx * gapY + (1 - pop) * 40 * s).toFixed(1);
+        const zOrder = items.length - idx;
+        return `<div style="
+          position:absolute;left:50%;top:50%;z-index:${zOrder};
+          transform:translate(-50%, calc(-50% + ${yPos}px)) scale(${(0.9 + pop * 0.1).toFixed(4)});
+          opacity:${Math.min(1, localT * 1.6).toFixed(3)};
+          display:flex;align-items:center;gap:${px(26)};
+        ">
+          <div style="
+            width:${plateW}px;height:${plateH}px;border-radius:${px(18)};
+            transform:rotateX(56deg) rotateZ(-30deg);
+            background:${isHi ? `linear-gradient(135deg, ${accent}, #0f172a)` : "linear-gradient(135deg, rgba(51,65,85,0.92), rgba(15,23,42,0.95))"};
+            border:${Math.max(2, Math.round((isHi ? 3 : 1.5) * s))}px solid ${isHi ? "#ffffff" : `${accent}88`};
+            box-shadow:0 ${px(16)} ${px(32)} rgba(0,0,0,0.48);
+            display:flex;align-items:center;justify-content:center;
+            font-size:${Math.max(14, Math.round(plateH * 0.24))}px;font-weight:900;color:${fgCol};letter-spacing:0.08em;
+          ">0${idx + 1}</div>
+          <div style="display:flex;align-items:center;gap:${px(10)};white-space:nowrap;">
+            <span style="width:${px(28)};height:2px;background:${isHi ? accent : "rgba(148,163,184,0.55)"};display:inline-block;"></span>
+            <span style="
+              padding:${px(6)} ${px(14)};border-radius:${px(10)};
+              background:${isHi ? accent : "rgba(15,23,42,0.82)"};
+              color:${isHi ? "#090d16" : fgCol};
+              border:1px solid ${isHi ? accent : "rgba(255,255,255,0.16)"};
+              font-size:${Math.max(12, Math.round(height * 0.026))}px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;
+            ">${escapeXmlText(label)}</span>
+          </div>
+        </div>`;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;position:relative;overflow:hidden;
+        background:radial-gradient(circle at 46% 50%, #162033 0%, ${bgCol} 78%);
+        font-family:${familyStack};opacity:${masterOp.toFixed(3)};perspective:${px(1100)};
+      ">
+        ${subtitle ? `<div style="position:absolute;top:7%;left:0;right:0;text-align:center;font-size:${Math.max(12, Math.round(height * 0.026))}px;font-weight:800;letter-spacing:0.2em;text-transform:uppercase;color:${accent};">${subtitle}</div>` : ""}
+        ${platesHtml}
+      </div>`;
+  } else if (graphic.preset === "hierarchy-tree") {
+    // Org chart / system breakdown tree with Trim-Paths SVG branches
+    const rawTitle = String(graphic.props.title ?? "");
+    const rawChildren = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const children = rawChildren.length > 0 ? rawChildren : ["DESIGN", "CODE", "AUDIO", "EXPORT"];
+    const rootLabel = subtitle || "CORE SYSTEM";
+    const highlightIdx =
+      graphic.props.highlight !== undefined
+        ? Math.min(children.length - 1, Math.max(0, Number(graphic.props.highlight)))
+        : -1;
+    const staggerSec = Math.max(0.08, Number(graphic.props.stagger ?? 0.14));
+    const bgCol = String(graphic.props.bg ?? "#090d16");
+    const fgCol = String(graphic.props.color ?? "#f8fafc");
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+
+    const rootPop = easeOutBack(Math.min(1, elapsedSeconds / 0.35));
+    const trunkOffset = (1 - easeOutCubic(Math.min(1, (elapsedSeconds - 0.12) / 0.32))).toFixed(4);
+    const svgW = 800;
+    const svgH = 110;
+    const rootX = svgW / 2;
+
+    const branchPaths = children
+      .map((_, idx) => {
+        const cx = ((idx + 0.5) / children.length) * svgW;
+        const bDelay = 0.22 + idx * staggerSec * 0.7;
+        const off = (1 - easeOutCubic(Math.max(0, Math.min(1, (elapsedSeconds - bDelay) / 0.34)))).toFixed(4);
+        return `<path d="M${rootX} 48 L${cx.toFixed(1)} 48 L${cx.toFixed(1)} 106" fill="none" stroke="${idx === highlightIdx ? accent : "rgba(148,163,184,0.65)"}" stroke-width="${idx === highlightIdx ? 5 : 3}" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${off}"/>`;
+      })
+      .join("");
+
+    const childNodesHtml = children
+      .map((label, idx) => {
+        const localT = Math.max(0, Math.min(1, (elapsedSeconds - (0.36 + idx * staggerSec)) / 0.34));
+        const pop = easeOutBack(localT);
+        const isHi = idx === highlightIdx;
+        return `<div style="
+          flex:1;min-width:0;padding:${px(18)} ${px(12)};border-radius:${px(16)};
+          background:${isHi ? accent : "#1e293b"};color:${isHi ? "#090d16" : fgCol};
+          border:2px solid ${isHi ? accent : `${accent}66`};
+          box-shadow:0 ${px(12)} ${px(28)} rgba(0,0,0,0.34);
+          transform:translateY(${((1 - pop) * 28 * s).toFixed(2)}px) scale(${Math.max(0.05, pop).toFixed(4)});
+          opacity:${Math.min(1, localT * 1.6).toFixed(3)};
+          text-align:center;font-size:${Math.max(12, Math.round(height * 0.025))}px;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;
+        ">${escapeXmlText(label)}</div>`;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+        background:radial-gradient(circle at 50% 35%, #162033 0%, ${bgCol} 80%);
+        font-family:${familyStack};opacity:${masterOp.toFixed(3)};padding:8%;box-sizing:border-box;
+      ">
+        <div style="
+          padding:${px(18)} ${px(34)};border-radius:${px(18)};
+          background:${accent};color:#090d16;
+          font-size:${Math.max(16, Math.round(height * 0.036))}px;font-weight:900;letter-spacing:0.08em;text-transform:uppercase;
+          box-shadow:0 ${px(16)} ${px(40)} ${accent}55;
+          transform:scale(${Math.max(0.05, rootPop).toFixed(4)});
+        ">${escapeXmlText(rootLabel)}</div>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${svgW} ${svgH}" style="width:82%;max-width:${px(820)};height:${px(108)};overflow:visible;">
+          <path d="M${rootX} 0 L${rootX} 48" fill="none" stroke="${accent}" stroke-width="4" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${trunkOffset}"/>
+          ${branchPaths}
+        </svg>
+        <div style="display:flex;align-items:stretch;justify-content:center;gap:${px(16)};width:88%;max-width:${px(880)};">
+          ${childNodesHtml}
+        </div>
+      </div>`;
+  } else if (graphic.preset === "blueprint-callout") {
+    // Blueprint grid stage with centered subject box and animated SVG leader-line annotations
+    const rawTitle = String(graphic.props.title ?? "");
+    const rawNotes = rawTitle.includes("|")
+      ? rawTitle.split("|").map((p) => p.trim()).filter(Boolean)
+      : rawTitle.split(/\s+/).filter(Boolean);
+    const notes = rawNotes.length > 0 ? rawNotes : ["FRAME", "ENGINE", "AUDIO", "OUTPUT"];
+    const coreTitle = subtitle || "CORE MODULE";
+    const staggerSec = Math.max(0.08, Number(graphic.props.stagger ?? 0.18));
+    const bgCol = String(graphic.props.bg ?? "#071527");
+    const fgCol = String(graphic.props.color ?? "#e0f2fe");
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+    const corePop = easeOutBack(Math.min(1, elapsedSeconds / 0.36));
+
+    const slots: Array<{ x1: number; y1: number; x2: number; y2: number; lx: number; align: string }> = [
+      { x1: 350, y1: 195, x2: 200, y2: 120, lx: 30, align: "left" },
+      { x1: 550, y1: 195, x2: 700, y2: 120, lx: 715, align: "left" },
+      { x1: 350, y1: 325, x2: 200, y2: 400, lx: 30, align: "left" },
+      { x1: 550, y1: 325, x2: 700, y2: 400, lx: 715, align: "left" }
+    ];
+
+    const calloutsSvg = notes
+      .slice(0, 4)
+      .map((label, idx) => {
+        const slot = slots[idx]!;
+        const localT = Math.max(0, Math.min(1, (elapsedSeconds - (0.2 + idx * staggerSec)) / 0.38));
+        const off = (1 - easeOutCubic(localT)).toFixed(4);
+        const textOp = Math.max(0, Math.min(1, (localT - 0.35) / 0.45)).toFixed(3);
+        const labelX = idx % 2 === 0 ? slot.x2 - 14 : slot.x2 + 14;
+        const anchor = idx % 2 === 0 ? "end" : "start";
+        return `<g>
+          <path d="M${slot.x1} ${slot.y1} L${slot.x2} ${slot.y2}" fill="none" stroke="${accent}" stroke-width="3" stroke-linecap="round" pathLength="1" stroke-dasharray="1" stroke-dashoffset="${off}"/>
+          <circle cx="${slot.x1}" cy="${slot.y1}" r="6" fill="${accent}" opacity="${Math.min(1, localT * 2).toFixed(3)}"/>
+          <circle cx="${slot.x2}" cy="${slot.y2}" r="4.5" fill="#ffffff" opacity="${textOp}"/>
+          <text x="${labelX}" y="${slot.y2 + 6}" fill="${fgCol}" font-size="22" font-weight="800" text-anchor="${anchor}" letter-spacing="2" opacity="${textOp}">${escapeXmlText(label.toUpperCase())}</text>
+        </g>`;
+      })
+      .join("");
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;display:flex;align-items:center;justify-content:center;
+        background:${bgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};position:relative;overflow:hidden;
+      ">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 520" style="width:94%;height:92%;">
+          <!-- Blueprint grid -->
+          <g stroke="rgba(56,189,248,0.14)" stroke-width="1">
+            <line x1="0" y1="65" x2="900" y2="65"/><line x1="0" y1="130" x2="900" y2="130"/>
+            <line x1="0" y1="195" x2="900" y2="195"/><line x1="0" y1="260" x2="900" y2="260"/>
+            <line x1="0" y1="325" x2="900" y2="325"/><line x1="0" y1="390" x2="900" y2="390"/>
+            <line x1="0" y1="455" x2="900" y2="455"/>
+            <line x1="150" y1="0" x2="150" y2="520"/><line x1="300" y1="0" x2="300" y2="520"/>
+            <line x1="450" y1="0" x2="450" y2="520"/><line x1="600" y1="0" x2="600" y2="520"/>
+            <line x1="750" y1="0" x2="750" y2="520"/>
+          </g>
+          <!-- Center framed blueprint subject -->
+          <g transform="translate(450,260) scale(${Math.max(0.05, corePop).toFixed(4)}) translate(-450,-260)">
+            <rect x="330" y="175" width="240" height="170" rx="18" fill="rgba(14,165,233,0.12)" stroke="${accent}" stroke-width="3.5" stroke-dasharray="10 6"/>
+            <text x="450" y="268" fill="${fgCol}" font-size="24" font-weight="900" text-anchor="middle" letter-spacing="2.5">${escapeXmlText(coreTitle.toUpperCase())}</text>
+          </g>
+          ${calloutsSvg}
+        </svg>
+      </div>`;
   } else {
     // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes, stagger-preserving delays, SVG Trim-Paths & runtime interpolation
     const effectiveBpm = item.bpm ?? graphic.bpm;
@@ -1165,7 +1364,10 @@ export function buildGraphicSvgDataUrl(
     graphic.preset === "mascot" ||
     graphic.preset === "map-route" ||
     graphic.preset === "glass-sheet" ||
-    graphic.preset === "chat-thread";
+    graphic.preset === "chat-thread" ||
+    graphic.preset === "layer-stack" ||
+    graphic.preset === "hierarchy-tree" ||
+    graphic.preset === "blueprint-callout";
 
   const effectiveBpm = item.bpm ?? graphic.bpm;
   const beatVarsCss = (() => {
