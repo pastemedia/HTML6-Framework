@@ -133,11 +133,13 @@ async function compileAndLoad() {
     assetResolver,
     backend: backendSelect.value,
     offline: true,
+    enableAudio: true,
     shorthand
   });
   await film.prepare();
+  film.setMuted(muted);
   film.setTheme(themeSelect.value);
-  film.setAovMode(aovSelect.value as "beauty" | "depth" | "normals" | "objectId" | "alpha");
+  film.setAovMode(aovSelect.value as "beauty" | "depth" | "normals" | "objectId" | "alpha" | "motion");
   film.setGuides(guidesSelect.value as "none" | "thirds" | "safe");
 
   film.on("frame", ({ frame }) => {
@@ -150,6 +152,14 @@ async function compileAndLoad() {
   await film.seekFrame(Math.min(Number(slider.value) || 0, Math.max(0, film.totalFrames - 1)));
   renderPanel();
 }
+
+let muted = false;
+const muteBtn = document.getElementById("btn-mute") as HTMLButtonElement | null;
+muteBtn?.addEventListener("click", () => {
+  muted = !muted;
+  activeFilm?.setMuted(muted);
+  muteBtn.textContent = muted ? "Unmute" : "Mute";
+});
 
 presetSelect.addEventListener("change", () => {
   const next = PRESETS[presetSelect.value];
@@ -173,7 +183,7 @@ themeSelect.addEventListener("change", () => {
 });
 aovSelect.addEventListener("change", () => {
   if (!activeFilm) return;
-  activeFilm.setAovMode(aovSelect.value as "beauty" | "depth" | "normals" | "objectId" | "alpha");
+  activeFilm.setAovMode(aovSelect.value as "beauty" | "depth" | "normals" | "objectId" | "alpha" | "motion");
   void activeFilm.seekFrame(activeFilm.frame);
 });
 guidesSelect.addEventListener("change", () => {

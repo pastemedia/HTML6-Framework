@@ -134,13 +134,18 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-prop",
     category: "stage",
-    description: "Reusable 3D prop glTF asset instance.",
+    description: "Reusable 3D prop glTF asset instance with optional deterministic baked rigid-body physics.",
     allowedParents: ["h6-layer", "h6-scene"],
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
       ...TRANSFORM_ATTRS,
-      src: { type: "asset-uri", required: true, description: "Asset URI or local relative path." }
+      src: { type: "asset-uri", required: true, description: "Asset URI or local relative path." },
+      physics: { type: "enum", values: ["static", "dynamic"], default: "static", description: "Deterministic rigid-body physics mode." },
+      mass: { type: "number", default: 1, description: "Rigid-body mass in kg." },
+      restitution: { type: "number", default: 0.45, description: "Bounce restitution [0..1]." },
+      velocity: { type: "vec3", default: "0 0 0", description: "Initial linear velocity (m/s)." },
+      "ground-y": { type: "number", default: 0, description: "Ground collision plane height in metres." }
     }
   },
   {

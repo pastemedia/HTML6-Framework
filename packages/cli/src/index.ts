@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { fpsToFloat, migrateIR, type AssetLockfile } from "@omega/html6-ir";
+import { fpsToFloat, migrateIR, sha256Bytes, type AssetLockfile } from "@omega/html6-ir";
 import { compileHtml6 } from "@omega/html6-compiler";
 import {
   auditAssetLockfile,
@@ -13,6 +13,7 @@ import {
   extractSubtitleCues,
   validateShotContinuity
 } from "@omega/html6";
+import { contentAddressedAssetPath } from "@omega/html6-assets";
 import { compileUtilitiesCss } from "@omega/html6-utilities";
 import { screenplayToHtml6 } from "@omega/html6-ai-sdk";
 import { packAivArchive, unpackAivArchive } from "@omega/html6-aiv";
@@ -22,6 +23,11 @@ import {
   exportFilmHeadless,
   resolveChromeExecutable
 } from "@omega/html6-exporter";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+export const PREVIEW_CSP =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self';";
 
 export interface CliResult {
   exitCode: number;
@@ -56,8 +62,26 @@ function parseFlags(args: string[]): { positional: string[]; flags: Record<strin
   return { positional, flags };
 }
 
+function createLocalStylesheetResolver(baseDir: string): (href: string) => string | undefined {
+  const absBase = path.resolve(baseDir);
+  return (href: string) => {
+    if (href.includes("..") || path.isAbsolute(href)) return undefined;
+    const resolved = path.resolve(absBase, href);
+    if (!resolved.startsWith(absBase + path.sep)) return undefined;
+    return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
+  };
+}
+
 function findLockfileForFilm(filmPath: string): { lockPath?: string; lockfile: AssetLockfile; baseDir: string } {
-  const filmDir = path.dirname(path.resolve(filmPath));
+  const absTarget = path.resolve(filmPath);
+  if (absTarget.endsWith(".json") && fs.existsSync(absTarget)) {
+    return {
+      lockPath: absTarget,
+      lockfile: JSON.parse(fs.readFileSync(absTarget, "utf8")) as AssetLockfile,
+      baseDir: path.dirname(absTarget)
+    };
+  }
+  const filmDir = path.dirname(absTarget);
   const candidates = [
     path.join(filmDir, "assets.lock.json"),
     path.resolve(filmDir, "../../fixtures/assets.lock.json"),
@@ -73,6 +97,257 @@ function findLockfileForFilm(filmPath: string): { lockPath?: string; lockfile: A
     }
   }
   return { lockfile: { schemaVersion: "0.1.0", assets: {} }, baseDir: filmDir };
+}
+
+function findRuntimeBundlePath(): string | undefined {
+  const candidates = [
+    path.resolve(__dirname, "../../core/dist/html6.min.js"),
+    path.resolve(process.cwd(), "packages/core/dist/html6.min.js")
+  ];
+  return candidates.find((c) => fs.existsSync(c));
+}
+
+function mimeForPath(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase();
+  switch (ext) {
+    case ".glb":
+      return "model/gltf-binary";
+    case ".gltf":
+      return "model/gltf+json";
+    case ".wav":
+      return "audio/wav";
+    case ".mp3":
+      return "audio/mpeg";
+    case ".ogg":
+      return "audio/ogg";
+    case ".json":
+      return "application/json; charset=utf-8";
+    case ".png":
+      return "image/png";
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg";
+    case ".webp":
+      return "image/webp";
+    case ".css":
+      return "text/css; charset=utf-8";
+    default:
+      return "application/octet-stream";
+  }
+}
+
+export function createPreviewServer(
+  filePath: string,
+  options: { shorthand?: boolean } = {}
+): { server: http.Server; irHash: string; filmId: string } {
+  const absFilm = path.resolve(filePath);
+  const filmDir = path.dirname(absFilm);
+  const html = fs.readFileSync(absFilm, "utf8");
+  const compiled = compileHtml6(html, {
+    file: absFilm,
+    strict: true,
+    offline: true,
+    shorthand: Boolean(options.shorthand),
+    resolveStylesheet: createLocalStylesheetResolver(filmDir)
+  });
+  if (!compiled.ok || !compiled.ir) {
+    throw new Error(
+      `Cannot preview invalid film: ${compiled.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ")}`
+    );
+  }
+  const ir = compiled.ir;
+  const { lockfile, baseDir: assetBaseDir } = findLockfileForFilm(absFilm);
+  const runtimePath = findRuntimeBundlePath();
+  const runtimeBytes = runtimePath ? fs.readFileSync(runtimePath) : new TextEncoder().encode("/* build core first */");
+  const cssText = compileUtilitiesCss({ minify: true }) + "\n" + compiled.compiledCss;
+
+  const previewShell = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>HTML6 Preview — ${ir.film.id}</title>
+  <link rel="stylesheet" href="/__h6/html6.min.css">
+  <style>
+    body{margin:0;background:#0d1017;color:#edf2f7;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+    header{display:flex;align-items:center;gap:12px;padding:10px 16px;background:#161b26;border-bottom:1px solid #2a3346}
+    main{flex:1;display:flex;align-items:center;justify-content:center;padding:16px}
+    canvas{max-width:100%;max-height:100%;border-radius:8px;box-shadow:0 12px 32px rgba(0,0,0,.5);background:#000}
+    footer{display:flex;align-items:center;gap:10px;padding:10px 16px;background:#161b26;border-top:1px solid #2a3346}
+    button{background:#2c364c;color:#fff;border:1px solid #3f4e6d;border-radius:6px;padding:6px 12px;cursor:pointer}
+    input[type=range]{flex:1}
+    .note{font-size:12px;color:#94a3b8;margin-left:auto}
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Omega HTML6 Preview</strong>
+    <span>${ir.film.id} (${ir.film.width}x${ir.film.height} @ ${fpsToFloat(ir.film.fps)} fps)</span>
+    <span class="note">Offline local sandbox (CSP enforced)</span>
+  </header>
+  <main>
+    <canvas id="stage" width="${ir.film.width}" height="${ir.film.height}"></canvas>
+  </main>
+  <footer>
+    <button id="play-btn">Play</button>
+    <button id="pause-btn">Pause</button>
+    <button id="mute-btn">Mute</button>
+    <input id="scrub" type="range" min="0" max="${Math.max(0, ir.film.totalFrames - 1)}" value="0">
+    <span id="frame-label">0 / ${ir.film.totalFrames}</span>
+  </footer>
+  <script type="module">
+    import { FilmInstance, AssetResolver, BrowserRelativeAssetBackend } from "/__h6/html6.min.js";
+    const ir = await (await fetch("/__h6/scene.ir.json")).json();
+    const lockfile = await (await fetch("/__h6/assets.lock.json")).json();
+    const resolver = new AssetResolver(new BrowserRelativeAssetBackend("/__h6/assets/"), lockfile);
+    const film = new FilmInstance({ ok: true, ir, diagnostics: [], compiledCss: "" }, {
+      canvas: document.getElementById("stage"),
+      assetResolver: resolver,
+      offline: true,
+      enableAudio: true
+    });
+    await film.prepare();
+    await film.seekFrame(0);
+    const scrub = document.getElementById("scrub");
+    const label = document.getElementById("frame-label");
+    let muted = false;
+    film.on("frame", ({ frame }) => {
+      scrub.value = String(frame);
+      label.textContent = frame + " / " + film.totalFrames;
+    });
+    document.getElementById("play-btn").onclick = () => film.play();
+    document.getElementById("pause-btn").onclick = () => film.pause();
+    document.getElementById("mute-btn").onclick = (ev) => {
+      muted = !muted;
+      film.setMuted(muted);
+      ev.target.textContent = muted ? "Unmute" : "Mute";
+    };
+    scrub.oninput = () => film.seekFrame(Number(scrub.value));
+  </script>
+</body>
+</html>`;
+
+  const server = http.createServer((req, res) => {
+    const reqUrl = (req.url ?? "/").split("?")[0]!;
+    res.setHeader("Content-Security-Policy", PREVIEW_CSP);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (reqUrl === "/" || reqUrl === "/index.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(previewShell);
+      return;
+    }
+    if (reqUrl === "/__h6/html6.min.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(runtimeBytes);
+      return;
+    }
+    if (reqUrl === "/__h6/html6.min.css") {
+      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
+      res.end(cssText);
+      return;
+    }
+    if (reqUrl === "/__h6/scene.ir.json") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(ir));
+      return;
+    }
+    if (reqUrl === "/__h6/film.html") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+      return;
+    }
+    if (reqUrl === "/__h6/assets.lock.json") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(lockfile));
+      return;
+    }
+    if (reqUrl.startsWith("/__h6/assets/")) {
+      const rel = decodeURIComponent(reqUrl.slice("/__h6/assets/".length));
+      const resolved = path.resolve(assetBaseDir, rel);
+      if (resolved.startsWith(path.resolve(assetBaseDir) + path.sep) && fs.existsSync(resolved)) {
+        res.writeHead(200, { "Content-Type": mimeForPath(resolved) });
+        fs.createReadStream(resolved).pipe(res);
+        return;
+      }
+    }
+    res.writeHead(404);
+    res.end("Not found");
+  });
+
+  return { server, irHash: ir.metadata.irHash ?? "", filmId: ir.film.id };
+}
+
+function generateCycloneDxSbom(workspaceRoot: string): Record<string, unknown> {
+  const components: Array<Record<string, unknown>> = [];
+  const seen = new Set<string>();
+
+  const collectPkg = (pkgPath: string) => {
+    if (!fs.existsSync(pkgPath)) return;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8")) as {
+      name?: string;
+      version?: string;
+      license?: string;
+      description?: string;
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    if (pkg.name && !seen.has(`ws:${pkg.name}`)) {
+      seen.add(`ws:${pkg.name}`);
+      const version = pkg.version ?? "0.1.0";
+      components.push({
+        type: "library",
+        name: pkg.name,
+        version,
+        purl: `pkg:npm/${encodeURIComponent(pkg.name).replace("%40", "@")}@${version}`,
+        ...(pkg.description ? { description: pkg.description } : {}),
+        ...(pkg.license ? { licenses: [{ license: { id: pkg.license } }] } : {})
+      });
+    }
+    for (const depMap of [pkg.dependencies, pkg.devDependencies]) {
+      if (!depMap) continue;
+      for (const [depName, depVer] of Object.entries(depMap)) {
+        if (depVer.startsWith("workspace:")) continue;
+        const cleanVer = depVer.replace(/^[\^~>=<\s]+/, "");
+        const key = `${depName}@${cleanVer}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        components.push({
+          type: "library",
+          name: depName,
+          version: cleanVer,
+          purl: `pkg:npm/${encodeURIComponent(depName).replace("%40", "@")}@${cleanVer}`
+        });
+      }
+    }
+  };
+
+  collectPkg(path.join(workspaceRoot, "package.json"));
+  for (const dir of ["packages", "apps"]) {
+    const absDir = path.join(workspaceRoot, dir);
+    if (!fs.existsSync(absDir)) continue;
+    for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        collectPkg(path.join(absDir, entry.name, "package.json"));
+      }
+    }
+  }
+
+  components.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  return {
+    bomFormat: "CycloneDX",
+    specVersion: "1.5",
+    serialNumber: `urn:uuid:html6-sbom-${sha256Bytes(new TextEncoder().encode(JSON.stringify(components))).slice(0, 32)}`,
+    version: 1,
+    metadata: {
+      timestamp: new Date().toISOString(),
+      component: {
+        type: "framework",
+        name: "@omega/html6-monorepo",
+        version: "0.1.0",
+        licenses: [{ license: { id: "MIT" } }]
+      }
+    },
+    components
+  };
 }
 
 const STARTER_HTML = `<!doctype html>
@@ -114,6 +389,8 @@ const ALL_COMMANDS = [
   "subtitles",
   "migrate",
   "audit",
+  "cache",
+  "sbom",
   "doctor"
 ];
 
@@ -136,19 +413,21 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       "Usage: html6 <command> [args] [--json] [--shorthand]",
       "",
       "Commands:",
-      "  init [dir]                 Scaffold a local offline HTML6 film project",
-      "  validate <film.html>       Validate markup, schemas, CSS cascade, and shot continuity",
-      "  compile <film.html>        Compile HTML6 film to scene.ir.json and tree-shaken CSS",
-      "  preview <film.html>        Start local preview server for interactive playback",
-      "  render <film.html>         Render PNG frames or encode MP4/WebM offline",
-      "  pack <film.html>           Pack film and locked assets into a secure .aiv archive",
-      "  unpack <film.aiv>          Verify SHA-256 integrity and safely unpack an .aiv archive",
-      "  inspect <film.html|.aiv>   Inspect scenes, shots, assets, duration, and hashes",
-      "  screenplay <script.md>     Compile screenplay markdown into a validated HTML6 film",
-      "  subtitles <film.html>      Export WebVTT or SRT subtitle tracks from film dialogue",
-      "  migrate <scene.ir.json>    Migrate legacy Scene IR JSON to current schema version",
-      "  audit <film.html>          Run release-gate audit (validation, continuity, licenses, budgets)",
-      "  doctor                     Verify local Node, Chrome WebGL2, and FFmpeg environment"
+      "  init [dir]                       Scaffold a local offline HTML6 film project",
+      "  validate <film.html>             Validate markup, schemas, CSS cascade, and shot continuity",
+      "  compile <film.html>              Compile HTML6 film to scene.ir.json and tree-shaken CSS",
+      "  preview <film.html>              Start CSP-enforced local preview server with interactive player",
+      "  render <film.html>               Render PNG frames or encode MP4/WebM offline (--tiled supported)",
+      "  pack <film.html>                 Pack film and locked assets into a secure .aiv archive",
+      "  unpack <film.aiv>                Verify SHA-256 integrity and safely unpack an .aiv archive",
+      "  inspect <film.html|.aiv>         Inspect scenes, shots, assets, duration, and hashes",
+      "  screenplay <script.md>           Compile screenplay markdown into a validated HTML6 film",
+      "  subtitles <film.html>            Export WebVTT or SRT subtitle tracks from film dialogue",
+      "  migrate <scene.ir.json>          Migrate legacy Scene IR JSON to current schema version",
+      "  audit <film.html>                Run release-gate audit (validation, continuity, licenses, budgets)",
+      "  cache <status|populate|verify|prune> [lock|film]  Manage content-addressed offline asset cache",
+      "  sbom [--out sbom.json]           Generate CycloneDX 1.5 JSON SBOM for workspace & dependencies",
+      "  doctor                           Verify local Node, Chrome WebGL2, and FFmpeg environment"
     ].join("\n");
     return emit(0, { version: "0.1.0", commands: ALL_COMMANDS }, help);
   }
@@ -193,18 +472,153 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       return emit(report.ok ? 0 : 1, report, text);
     }
 
+    if (command === "sbom") {
+      const rootDir = path.resolve(String(flags.root ?? process.cwd()));
+      const sbom = generateCycloneDxSbom(rootDir);
+      const outPath = flags.out || flags.output ? path.resolve(String(flags.out ?? flags.output)) : undefined;
+      if (outPath) {
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, JSON.stringify(sbom, null, 2) + "\n");
+      }
+      const count = Array.isArray(sbom.components) ? sbom.components.length : 0;
+      return emit(
+        0,
+        outPath ? { ok: true, output: outPath, components: count, specVersion: "1.5" } : sbom,
+        outPath ? `Generated CycloneDX 1.5 SBOM (${count} components) -> ${outPath}` : JSON.stringify(sbom, null, 2)
+      );
+    }
+
+    if (command === "cache") {
+      const subcmd = (positional[0] ?? "status").toLowerCase();
+      const targetPath = positional[1] ?? path.resolve(process.cwd(), "fixtures/assets.lock.json");
+      const cacheRoot = path.resolve(String(flags.dir ?? ".html6-cache"));
+      const { lockfile, baseDir } = findLockfileForFilm(targetPath);
+
+      const expectedMap = new Map<string, { key: string; sha256: string; sourcePath: string }>();
+      for (const [key, entry] of Object.entries(lockfile.assets)) {
+        const ext = path.extname(entry.path) || ".bin";
+        const relCache = contentAddressedAssetPath(entry.sha256, ext);
+        expectedMap.set(relCache, {
+          key,
+          sha256: entry.sha256,
+          sourcePath: path.resolve(baseDir, entry.path)
+        });
+      }
+
+      if (subcmd === "populate") {
+        let copied = 0;
+        let alreadyPresent = 0;
+        const missingSources: string[] = [];
+        for (const [relCache, info] of expectedMap.entries()) {
+          const dest = path.join(cacheRoot, relCache);
+          if (fs.existsSync(dest) && sha256Bytes(new Uint8Array(fs.readFileSync(dest))) === info.sha256) {
+            alreadyPresent++;
+            continue;
+          }
+          if (!fs.existsSync(info.sourcePath)) {
+            missingSources.push(info.key);
+            continue;
+          }
+          const bytes = new Uint8Array(fs.readFileSync(info.sourcePath));
+          if (sha256Bytes(bytes) !== info.sha256) {
+            return emit(
+              1,
+              { ok: false, error: `Hash mismatch for ${info.key}` },
+              `Hash mismatch while populating cache for ${info.key}`
+            );
+          }
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, bytes);
+          copied++;
+        }
+        const ok = missingSources.length === 0;
+        return emit(
+          ok ? 0 : 1,
+          { ok, action: "populate", cacheRoot, copied, alreadyPresent, missingSources },
+          `Cache populated at ${cacheRoot}: ${copied} copied, ${alreadyPresent} up-to-date, ${missingSources.length} missing`
+        );
+      }
+
+      if (subcmd === "verify") {
+        let valid = 0;
+        const missing: string[] = [];
+        const corrupted: string[] = [];
+        for (const [relCache, info] of expectedMap.entries()) {
+          const dest = path.join(cacheRoot, relCache);
+          if (!fs.existsSync(dest)) {
+            missing.push(info.key);
+            continue;
+          }
+          const actual = sha256Bytes(new Uint8Array(fs.readFileSync(dest)));
+          if (actual !== info.sha256) {
+            corrupted.push(info.key);
+          } else {
+            valid++;
+          }
+        }
+        const ok = missing.length === 0 && corrupted.length === 0;
+        return emit(
+          ok ? 0 : 1,
+          { ok, action: "verify", cacheRoot, valid, missing, corrupted },
+          `Cache verify (${cacheRoot}): ${valid} valid, ${missing.length} missing, ${corrupted.length} corrupted`
+        );
+      }
+
+      if (subcmd === "prune") {
+        const assetsDir = path.join(cacheRoot, "assets");
+        let removed = 0;
+        if (fs.existsSync(assetsDir)) {
+          for (const fname of fs.readdirSync(assetsDir)) {
+            const rel = `assets/${fname}`;
+            if (!expectedMap.has(rel)) {
+              fs.unlinkSync(path.join(assetsDir, fname));
+              removed++;
+            }
+          }
+        }
+        return emit(
+          0,
+          { ok: true, action: "prune", cacheRoot, removed },
+          `Pruned ${removed} unreferenced file(s) from ${cacheRoot}`
+        );
+      }
+
+      // default: status
+      let cached = 0;
+      let totalBytes = 0;
+      for (const relCache of expectedMap.keys()) {
+        const dest = path.join(cacheRoot, relCache);
+        if (fs.existsSync(dest)) {
+          cached++;
+          totalBytes += fs.statSync(dest).size;
+        }
+      }
+      return emit(
+        0,
+        { ok: true, action: "status", cacheRoot, expected: expectedMap.size, cached, totalBytes },
+        `Cache status (${cacheRoot}): ${cached}/${expectedMap.size} assets cached (${totalBytes} bytes)`
+      );
+    }
+
     if (command === "validate") {
       const filePath = positional[0];
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
-      const html = fs.readFileSync(filePath, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(filePath), strict: true, offline: true, shorthand });
+      const absFilm = path.resolve(filePath);
+      const html = fs.readFileSync(absFilm, "utf8");
+      const res = compileHtml6(html, {
+        file: absFilm,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+      });
       const continuity = res.ir ? validateShotContinuity(res.ir) : [];
       const diagnostics = [...res.diagnostics, ...continuity];
       const payload = {
         ok: res.ok,
-        file: path.resolve(filePath),
+        file: absFilm,
         irHash: res.ir?.metadata.irHash ?? null,
         totalFrames: res.ir?.film.totalFrames ?? 0,
         diagnostics
@@ -221,9 +635,16 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
+      const absFilm = path.resolve(filePath);
       const outDir = path.resolve(String(flags.out ?? flags.output ?? "./dist-film"));
-      const html = fs.readFileSync(filePath, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(filePath), strict: true, offline: true, shorthand });
+      const html = fs.readFileSync(absFilm, "utf8");
+      const res = compileHtml6(html, {
+        file: absFilm,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+      });
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Compilation failed.");
       }
@@ -274,8 +695,15 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
-      const html = fs.readFileSync(filePath, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(filePath), strict: true, offline: true, shorthand });
+      const absFilm = path.resolve(filePath);
+      const html = fs.readFileSync(absFilm, "utf8");
+      const res = compileHtml6(html, {
+        file: absFilm,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+      });
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Cannot extract subtitles from invalid film.");
       }
@@ -309,7 +737,13 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       return emit(
         0,
-        { ok: true, migratedFrom: migrated.migratedFrom, migratedTo: migrated.migratedTo, notes: migrated.notes, ...(outPath ? { output: outPath } : {}) },
+        {
+          ok: true,
+          migratedFrom: migrated.migratedFrom,
+          migratedTo: migrated.migratedTo,
+          notes: migrated.notes,
+          ...(outPath ? { output: outPath } : {})
+        },
         `Migrated IR ${migrated.migratedFrom} -> ${migrated.migratedTo}${outPath ? ` (${outPath})` : ""}`
       );
     }
@@ -319,9 +753,16 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
-      const html = fs.readFileSync(filePath, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(filePath), strict: true, offline: true, shorthand });
-      const { lockfile, baseDir } = findLockfileForFilm(filePath);
+      const absFilm = path.resolve(filePath);
+      const html = fs.readFileSync(absFilm, "utf8");
+      const res = compileHtml6(html, {
+        file: absFilm,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+      });
+      const { lockfile, baseDir } = findLockfileForFilm(absFilm);
       const assetAudit = auditAssetLockfile(lockfile);
       const missingAssets: string[] = [];
       if (res.ir) {
@@ -355,12 +796,19 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
-      const html = fs.readFileSync(filePath, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(filePath), strict: true, offline: true, shorthand });
+      const absFilm = path.resolve(filePath);
+      const html = fs.readFileSync(absFilm, "utf8");
+      const res = compileHtml6(html, {
+        file: absFilm,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+      });
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Cannot pack invalid film.");
       }
-      const { lockPath, lockfile, baseDir } = findLockfileForFilm(filePath);
+      const { lockPath, lockfile, baseDir } = findLockfileForFilm(absFilm);
       const assetFiles: Record<string, Uint8Array> = {};
       const filteredLock: AssetLockfile = { schemaVersion: "0.1.0", assets: {} };
       for (const ref of res.ir.assets) {
@@ -382,14 +830,15 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-preview-"));
         try {
           await exportFilmHeadless({
-            filmHtmlPath: filePath,
+            filmHtmlPath: absFilm,
             ...(lockPath ? { lockfilePath: lockPath } : {}),
             format: "png",
             outputPath: tmpDir,
             startFrame: 0,
             endFrame: 1,
             widthOverride: 640,
-            heightOverride: 360
+            heightOverride: 360,
+            shorthand
           });
           previewWebp = await createPreviewWebp(
             path.join(tmpDir, "frame_000000.png"),
@@ -443,7 +892,13 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       }
       return emit(
         0,
-        { ok: true, outDir, filmId: unpacked.manifest.filmId, scriptBlocked: unpacked.scriptBlocked, fileCount: Object.keys(unpacked.files).length },
+        {
+          ok: true,
+          outDir,
+          filmId: unpacked.manifest.filmId,
+          scriptBlocked: unpacked.scriptBlocked,
+          fileCount: Object.keys(unpacked.files).length
+        },
         `Verified and unpacked "${unpacked.manifest.filmId}" -> ${outDir}`
       );
     }
@@ -473,8 +928,15 @@ export async function runCli(argv: string[]): Promise<CliResult> {
           `AIV "${summary.filmId}" | ${summary.scenes} scene(s) | ${summary.totalFrames} frames | ${summary.assets} asset(s)`
         );
       }
-      const html = fs.readFileSync(target, "utf8");
-      const res = compileHtml6(html, { file: path.resolve(target), strict: true, offline: true, shorthand });
+      const absTarget = path.resolve(target);
+      const html = fs.readFileSync(absTarget, "utf8");
+      const res = compileHtml6(html, {
+        file: absTarget,
+        strict: true,
+        offline: true,
+        shorthand,
+        resolveStylesheet: createLocalStylesheetResolver(path.dirname(absTarget))
+      });
       if (!res.ok || !res.ir) {
         return emit(1, { ok: false, diagnostics: res.diagnostics }, "Inspect failed: invalid film.");
       }
@@ -511,7 +973,9 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
       const format = String(flags.format ?? "mp4") as "mp4" | "webm" | "png";
-      const outputPath = path.resolve(String(flags.output ?? flags.out ?? (format === "png" ? "./output/frames" : `./output/film.${format}`)));
+      const outputPath = path.resolve(
+        String(flags.output ?? flags.out ?? (format === "png" ? "./output/frames" : `./output/film.${format}`))
+      );
       const { lockPath } = findLockfileForFilm(filePath);
       const exportRes = await exportFilmHeadless({
         filmHtmlPath: filePath,
@@ -523,8 +987,12 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         ...(flags.end !== undefined ? { endFrame: Number(flags.end) } : {}),
         ...(flags.width !== undefined ? { widthOverride: Number(flags.width) } : {}),
         ...(flags.height !== undefined ? { heightOverride: Number(flags.height) } : {}),
+        ...(flags.tiled ? { tiled: true } : {}),
+        ...(flags["tile-size"] !== undefined ? { tileSize: Number(flags["tile-size"]) } : {}),
+        ...(flags["tile-overlap"] !== undefined ? { tileOverlap: Number(flags["tile-overlap"]) } : {}),
         includeAudio: flags["no-audio"] ? false : true,
-        resume: Boolean(flags.resume)
+        resume: Boolean(flags.resume),
+        shorthand
       });
       return emit(
         0,
@@ -534,6 +1002,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
           framesRendered: exportRes.framesRendered,
           resumedFromCheckpoint: exportRes.resumedFromCheckpoint,
           audioMixed: exportRes.audioMixed,
+          tiled: exportRes.tiled,
           probe: exportRes.probe,
           elapsedMs: exportRes.elapsedMs
         },
@@ -547,17 +1016,24 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
       const port = Number(flags.port ?? 4173);
-      const html = fs.readFileSync(filePath, "utf8");
-      const server = http.createServer((_req, res) => {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(html);
-      });
+      const { server, irHash, filmId } = createPreviewServer(filePath, { shorthand });
       await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
+      const addr = server.address();
+      const boundPort = typeof addr === "object" && addr ? addr.port : port;
+      const url = `http://127.0.0.1:${boundPort}`;
       if (flags.once) {
         server.close();
-        return emit(0, { ok: true, url: `http://127.0.0.1:${port}` }, `Preview server check OK at http://127.0.0.1:${port}`);
+        return emit(
+          0,
+          { ok: true, url, filmId, irHash, csp: PREVIEW_CSP },
+          `Preview server check OK for "${filmId}" at ${url} (CSP enforced)`
+        );
       }
-      return emit(0, { ok: true, url: `http://127.0.0.1:${port}` }, `Preview server running at http://127.0.0.1:${port}`);
+      return emit(
+        0,
+        { ok: true, url, filmId, irHash, csp: PREVIEW_CSP },
+        `Preview server running for "${filmId}" at ${url} (CSP enforced)`
+      );
     }
 
     return emit(2, { ok: false, error: `Unknown command "${command}"` }, `Unknown command "${command}". Run "html6 --help".`);

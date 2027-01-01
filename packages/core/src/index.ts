@@ -16,9 +16,29 @@ export {
   type AssetLockfile,
   type SceneIR
 } from "@omega/html6-ir";
-export { evaluateFrame, computeFrameStateHash, bakePhysicsTrack, sampleBakedPhysics } from "@omega/html6-timeline";
+export {
+  evaluateFrame,
+  evaluateSceneAtLocalFrame,
+  computeFrameStateHash,
+  bakePhysicsTrack,
+  sampleBakedPhysics
+} from "@omega/html6-timeline";
 export { solveCameraPose, validateShotContinuity } from "@omega/html6-camera";
-export { extractSubtitleCues, exportSRT, exportWebVTT, solveActorLookAt, validateLipSyncLanguage } from "@omega/html6-actors";
-export { computeSpatialAudioParams, measureLoudness } from "@omega/html6-audio";
-export { AssetResolver, MemoryAssetBackend, BrowserRelativeAssetBackend, auditAssetLockfile } from "@omega/html6-assets";
+export {
+  extractSubtitleCues,
+  exportSRT,
+  exportWebVTT,
+  solveActorLookAt,
+  validateLipSyncLanguage,
+  retargetAnimationTracks,
+  generateEnvelopeVisemesFromPCM
+} from "@omega/html6-actors";
+export { computeSpatialAudioParams, measureLoudness, WebAudioPreviewPlayer } from "@omega/html6-audio";
+export {
+  AssetResolver,
+  MemoryAssetBackend,
+  BrowserRelativeAssetBackend,
+  auditAssetLockfile,
+  contentAddressedAssetPath
+} from "@omega/html6-assets";
 export { createThreeWebGL2Adapter, createCanvas2DSoftwareAdapter } from "@omega/html6-renderer-three";

@@ -42,6 +42,11 @@ export interface NodeExportOptions {
   heightOverride?: number;
   includeAudio?: boolean;
   resume?: boolean;
+  /** Enable tiled rendering with overlap stitching for high-resolution / low-VRAM exports (Spec §7). */
+  tiled?: boolean;
+  tileSize?: number;
+  tileOverlap?: number;
+  shorthand?: boolean;
   chromePath?: string;
   signal?: AbortSignal;
   onProgress?: (info: { frame: number; done: number; total: number }) => void;
@@ -54,6 +59,7 @@ export interface NodeExportResult {
   framesRendered: number;
   resumedFromCheckpoint: number;
   audioMixed: boolean;
+  tiled: boolean;
   probe?: MediaProbeResult;
   elapsedMs: number;
 }
@@ -84,6 +90,16 @@ function createNodeFsBackend(baseDir: string): AssetStorageBackend {
       if (!fs.existsSync(resolved)) return undefined;
       return new Uint8Array(fs.readFileSync(resolved));
     }
+  };
+}
+
+function createLocalStylesheetResolver(baseDir: string): (href: string) => string | undefined {
+  const absBase = path.resolve(baseDir);
+  return (href: string) => {
+    if (href.includes("..") || path.isAbsolute(href)) return undefined;
+    const resolved = path.resolve(absBase, href);
+    if (!resolved.startsWith(absBase + path.sep)) return undefined;
+    return fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : undefined;
   };
 }
 
@@ -128,7 +144,8 @@ function mimeForPath(filePath: string): string {
 /**
  * Resumable, deterministic headless Chrome WebGL2 + FFmpeg exporter.
  * Streams frames with backpressure, supports `.html6-checkpoint.json` recovery,
- * mixes 48 kHz offline audio, and verifies frame count & A/V sync via ffprobe.
+ * slices 48 kHz offline audio to `[startFrame, endFrame)`, supports tiled high-res export,
+ * and verifies frame count & A/V sync via ffprobe.
  */
 export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeExportResult> {
   const startedAt = Date.now();
@@ -137,7 +154,13 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
   const projectRoot = path.resolve(opts.projectRoot ?? filmDir);
 
   const htmlSource = fs.readFileSync(absFilmPath, "utf8");
-  const compiled = compileHtml6(htmlSource, { file: absFilmPath, strict: true, offline: true });
+  const compiled = compileHtml6(htmlSource, {
+    file: absFilmPath,
+    resolveStylesheet: createLocalStylesheetResolver(filmDir),
+    strict: true,
+    offline: true,
+    ...(opts.shorthand ? { shorthand: true } : {})
+  });
   if (!compiled.ok || !compiled.ir) {
     const errs = compiled.diagnostics.map((d) => `[${d.code}] ${d.message}`).join("; ");
     throw new Error(`Film validation failed before export: ${errs}`);
@@ -159,7 +182,7 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
   const runtimeBundlePath = findRuntimeBundlePath();
   const runtimeBundleBytes = fs.readFileSync(runtimeBundlePath);
 
-  // Mix 48 kHz offline audio when exporting video and film has audio/dialogue
+  // Mix 48 kHz offline audio sliced strictly to [startFrame, endFrame)
   let tempAudioPath: string | undefined;
   let audioMixed = false;
   const hasAudioClips = ir.scenes.some(
@@ -168,6 +191,9 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
   if (opts.format !== "png" && (opts.includeAudio ?? true) && hasAudioClips) {
     const resolver = new AssetResolver(createNodeFsBackend(assetBaseDir), lockfile);
     const mixed = await mixFilmAudioOffline(ir, {
+      startFrame,
+      endFrame,
+      dialogueHighPassHz: 80,
       loadAudioBytes: async (uri) => {
         try {
           const loaded = await resolver.resolve(uri);
@@ -183,6 +209,10 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
     audioMixed = true;
   }
 
+  const useTiled = Boolean(opts.tiled);
+  const tileSize = opts.tileSize ?? 512;
+  const tileOverlap = opts.tileOverlap ?? 16;
+
   // Start ephemeral loopback HTTP server serving only local harness, runtime, and safe local assets
   const harnessHtml = `<!doctype html>
 <html>
@@ -190,28 +220,76 @@ export async function exportFilmHeadless(opts: NodeExportOptions): Promise<NodeE
 <body>
 <canvas id="h6-canvas" width="${ir.film.width}" height="${ir.film.height}"></canvas>
 <script type="module">
-import { createFilm, AssetResolver, BrowserRelativeAssetBackend } from "/__h6/html6.min.js";
+import { FilmInstance, AssetResolver, BrowserRelativeAssetBackend } from "/__h6/html6.min.js";
+
+const FULL_W = ${ir.film.width};
+const FULL_H = ${ir.film.height};
+const TILED = ${useTiled ? "true" : "false"};
+const TILE_SIZE = ${tileSize};
+const TILE_OVERLAP = ${tileOverlap};
+
+let stitchCanvas = null;
+let stitchCtx = null;
 
 window.__h6Init = async () => {
-  const html = await (await fetch("/__h6/film.html")).text();
+  const ir = await (await fetch("/__h6/scene.ir.json")).json();
   const lockfile = await (await fetch("/__h6/assets.lock.json")).json();
   const resolver = new AssetResolver(new BrowserRelativeAssetBackend("/__h6/assets/"), lockfile);
   const canvas = document.getElementById("h6-canvas");
-  const film = await createFilm(html, {
-    canvas,
-    assetResolver: resolver,
-    offline: true
-  });
-  film.ir.film.width = ${ir.film.width};
-  film.ir.film.height = ${ir.film.height};
+  const film = new FilmInstance(
+    { ok: true, ir, diagnostics: [], compiledCss: "" },
+    {
+      canvas,
+      assetResolver: resolver,
+      offline: true
+    }
+  );
+  film.ir.film.width = FULL_W;
+  film.ir.film.height = FULL_H;
   await film.prepare();
+  if (TILED) {
+    stitchCanvas = document.createElement("canvas");
+    stitchCanvas.width = FULL_W;
+    stitchCanvas.height = FULL_H;
+    stitchCtx = stitchCanvas.getContext("2d");
+  }
   window.__h6Film = film;
-  return { totalFrames: film.totalFrames, width: film.ir.film.width, height: film.ir.film.height };
+  return { totalFrames: film.totalFrames, width: FULL_W, height: FULL_H };
 };
 
 window.__h6RenderFrame = async (frameIndex) => {
-  const cap = await window.__h6Film.renderFrame(frameIndex, "png-data-url");
-  return cap.pngDataUrl;
+  const film = window.__h6Film;
+  if (!TILED) {
+    const cap = await film.renderFrame(frameIndex, "png-data-url");
+    return cap.pngDataUrl;
+  }
+  const cols = Math.max(1, Math.ceil(FULL_W / TILE_SIZE));
+  const rows = Math.max(1, Math.ceil(FULL_H / TILE_SIZE));
+  const canvas = document.getElementById("h6-canvas");
+  stitchCtx.clearRect(0, 0, FULL_W, FULL_H);
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const innerX = c * TILE_SIZE;
+      const innerY = r * TILE_SIZE;
+      const innerW = Math.min(TILE_SIZE, FULL_W - innerX);
+      const innerH = Math.min(TILE_SIZE, FULL_H - innerY);
+      const x = Math.max(0, innerX - TILE_OVERLAP);
+      const y = Math.max(0, innerY - TILE_OVERLAP);
+      const right = Math.min(FULL_W, innerX + innerW + TILE_OVERLAP);
+      const bottom = Math.min(FULL_H, innerY + innerH + TILE_OVERLAP);
+      const tw = right - x;
+      const th = bottom - y;
+      film.setTileViewport({ fullWidth: FULL_W, fullHeight: FULL_H, x, y, width: tw, height: th });
+      await film.seekFrame(frameIndex);
+      const srcX = ((innerX - x) / tw) * FULL_W;
+      const srcY = ((innerY - y) / th) * FULL_H;
+      const srcW = (innerW / tw) * FULL_W;
+      const srcH = (innerH / th) * FULL_H;
+      stitchCtx.drawImage(canvas, srcX, srcY, srcW, srcH, innerX, innerY, innerW, innerH);
+    }
+  }
+  film.setTileViewport(undefined);
+  return stitchCanvas.toDataURL("image/png");
 };
 
 window.__h6Dispose = () => {
@@ -231,6 +309,11 @@ window.__h6Dispose = () => {
     if (reqUrl === "/__h6/html6.min.js") {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end(runtimeBundleBytes);
+      return;
+    }
+    if (reqUrl === "/__h6/scene.ir.json") {
+      res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(ir));
       return;
     }
     if (reqUrl === "/__h6/film.html") {
@@ -392,6 +475,7 @@ window.__h6Dispose = () => {
         fps: ir.film.fps,
         format: opts.format,
         outputPath: path.resolve(opts.outputPath),
+        startFrame,
         ...(tempAudioPath ? { audioWavPath: tempAudioPath } : {})
       });
       probe = await probeMediaFile(path.resolve(opts.outputPath));
@@ -420,6 +504,7 @@ window.__h6Dispose = () => {
     framesRendered,
     resumedFromCheckpoint,
     audioMixed,
+    tiled: useTiled,
     ...(probe ? { probe } : {}),
     elapsedMs: Date.now() - startedAt
   };

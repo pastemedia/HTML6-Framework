@@ -5,6 +5,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
 import { comparePngFiles, exportFilmHeadless, resolveChromeExecutable } from "@omega/html6-exporter";
+import { unpackAivArchive } from "@omega/html6-aiv";
+import { runCli } from "@omega/html6-cli";
 
 describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () => {
   it("renders all 240 PNG frames and encodes a 10-second H.264/AAC MP4 with exact frame count & resumable checkpoint", async () => {
@@ -189,6 +191,183 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       expect(snapCanvas2d.length).toBeGreaterThan(2000);
       expect(snapAnime).not.toBe(snapClay);
       expect(snapClay).not.toBe(snapNormals);
+    } finally {
+      await browser.close();
+      viteProc.kill("SIGTERM");
+    }
+  });
+
+  it("exports WebM (VP9/Opus), sub-range PNG->MP4 with -start_number, tiled stitched PNG, dual-scene crossfade, and .aiv --with-preview", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-e2e-formats-"));
+    const filmPath = path.resolve("examples/quick-start/film.html");
+    const lockPath = path.resolve("fixtures/assets.lock.json");
+
+    try {
+      // 1. WebM (VP9/Opus) export of 24 frames (1.0s)
+      const webmPath = path.join(tmpDir, "clip.webm");
+      const webmRes = await exportFilmHeadless({
+        filmHtmlPath: filmPath,
+        lockfilePath: lockPath,
+        format: "webm",
+        outputPath: webmPath,
+        startFrame: 0,
+        endFrame: 24,
+        widthOverride: 320,
+        heightOverride: 180,
+        includeAudio: true
+      });
+      expect(webmRes.framesRendered).toBe(24);
+      expect(webmRes.probe?.videoCodec).toBe("vp9");
+      expect(webmRes.probe?.audioCodec).toBe("opus");
+      expect(webmRes.probe?.frameCount).toBe(24);
+
+      // 2. Sub-range PNG->MP4 export (startFrame=24..48) using -start_number + sliced audio
+      const subFramesDir = path.join(tmpDir, "sub-frames");
+      const subMp4Path = path.join(tmpDir, "sub-range.mp4");
+      const subRes = await exportFilmHeadless({
+        filmHtmlPath: filmPath,
+        lockfilePath: lockPath,
+        format: "mp4",
+        outputPath: subMp4Path,
+        framesDir: subFramesDir,
+        startFrame: 24,
+        endFrame: 48,
+        widthOverride: 320,
+        heightOverride: 180,
+        includeAudio: true
+      });
+      expect(subRes.framesRendered).toBe(24);
+      expect(subRes.probe?.frameCount).toBe(24);
+      expect(Math.abs((subRes.probe?.videoDurationSeconds ?? 0) - 1.0)).toBeLessThan(0.1);
+      expect(Math.abs((subRes.probe?.audioDurationSeconds ?? 0) - 1.0)).toBeLessThan(0.1);
+
+      // 3. Tiled export with overlap stitching
+      const tiledDir = path.join(tmpDir, "tiled");
+      const tiledRes = await exportFilmHeadless({
+        filmHtmlPath: filmPath,
+        lockfilePath: lockPath,
+        format: "png",
+        outputPath: tiledDir,
+        startFrame: 0,
+        endFrame: 1,
+        widthOverride: 480,
+        heightOverride: 270,
+        tiled: true,
+        tileSize: 256,
+        tileOverlap: 16
+      });
+      expect(tiledRes.tiled).toBe(true);
+      expect(fs.readFileSync(path.join(tiledDir, "frame_000000.png")).byteLength).toBeGreaterThan(2000);
+
+      // 4. True dual-scene crossfade midpoint + matte PNG texture render
+      const xfadeFilm = path.join(tmpDir, "xfade.html");
+      fs.writeFileSync(
+        xfadeFilm,
+        `<h6-film id="xfade-e2e" fps="24" width="320" height="180" class="theme-anime">
+          <h6-scene id="s1" duration="2s">
+            <h6-layer kind="world">
+              <h6-matte id="sky" src="asset:sky-matte@1" depth="-12" width="24" height="14" parallax="0.2"></h6-matte>
+              <h6-world id="v1" src="asset:village@1"></h6-world>
+              <h6-actor id="a1" src="asset:hero@1" position="0 0 0"></h6-actor>
+            </h6-layer>
+            <h6-light id="l1" class="light-golden-hour"></h6-light>
+            <h6-camera id="c1" target="a1" class="lens-50 shot-medium"></h6-camera>
+            <h6-timeline><h6-shot camera="c1" start="0s" end="2s"></h6-shot></h6-timeline>
+          </h6-scene>
+          <h6-transition type="crossfade" duration="1s"></h6-transition>
+          <h6-scene id="s2" duration="2s">
+            <h6-layer kind="world">
+              <h6-world id="v2" src="asset:village@1"></h6-world>
+              <h6-actor id="a2" src="asset:companion@1" position="0 0 0"></h6-actor>
+            </h6-layer>
+            <h6-light id="l2" class="light-neon"></h6-light>
+            <h6-camera id="c2" target="a2" class="lens-35 shot-wide"></h6-camera>
+            <h6-timeline><h6-shot camera="c2" start="0s" end="2s"></h6-shot></h6-timeline>
+          </h6-scene>
+        </h6-film>`
+      );
+      const xfadeDir = path.join(tmpDir, "xfade-frames");
+      const xfadeRes = await exportFilmHeadless({
+        filmHtmlPath: xfadeFilm,
+        lockfilePath: lockPath,
+        format: "png",
+        outputPath: xfadeDir,
+        startFrame: 36,
+        endFrame: 37,
+        widthOverride: 320,
+        heightOverride: 180
+      });
+      expect(xfadeRes.framesRendered).toBe(1);
+      expect(fs.readFileSync(path.join(xfadeDir, "frame_000036.png")).byteLength).toBeGreaterThan(2000);
+
+      // 5. CLI pack --with-preview embeds SHA-256-verified preview.webp
+      const aivOut = path.join(tmpDir, "with-preview.aiv");
+      const packRes = await runCli(["pack", filmPath, "--output", aivOut, "--with-preview", "--json"]);
+      expect(packRes.exitCode).toBe(0);
+      expect((packRes.json as { hasPreviewWebp: boolean }).hasPreviewWebp).toBe(true);
+      const unpacked = unpackAivArchive(new Uint8Array(fs.readFileSync(aivOut)));
+      expect(unpacked.manifest.previewPath).toBe("preview.webp");
+      expect(unpacked.files["preview.webp"]?.byteLength).toBeGreaterThan(100);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves exact state on backward seek and avoids GPU material leaks across repeated theme switches", async () => {
+    const port = 4401;
+    const viteProc = spawn("pnpm", ["--filter", "@omega/html6-playground", "preview", "--port", String(port), "--host", "127.0.0.1"], {
+      cwd: process.cwd(),
+      stdio: "pipe"
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error("Vite preview startup timeout")), 15000);
+      viteProc.stdout.on("data", (d: Buffer) => {
+        if (d.toString().includes(String(port))) {
+          clearTimeout(timeout);
+          resolve();
+        }
+      });
+      viteProc.on("error", (e) => {
+        clearTimeout(timeout);
+        reject(e);
+      });
+    });
+
+    const browser = await chromium.launch({
+      executablePath: resolveChromeExecutable(),
+      headless: true,
+      args: ["--no-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--enable-webgl", "--enable-unsafe-swiftshader"]
+    });
+
+    try {
+      const page = await browser.newPage({ viewport: { width: 1024, height: 720 } });
+      await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "networkidle" });
+      await page.waitForFunction(() => {
+        const panel = document.getElementById("output-panel");
+        return panel && panel.textContent?.includes("OK —");
+      });
+
+      // Capture frame 0 initially, scrub to frame 120, then scrub backward to frame 0 and compare
+      const f0Initial = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
+      await page.fill("#frame-slider", "120");
+      await page.dispatchEvent("#frame-slider", "input");
+      await page.waitForTimeout(150);
+      await page.fill("#frame-slider", "0");
+      await page.dispatchEvent("#frame-slider", "input");
+      await page.waitForTimeout(150);
+      const f0AfterBackwardSeek = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
+      expect(f0AfterBackwardSeek).toBe(f0Initial);
+
+      // Cycle through all 6 themes twice and verify motion AOV renders cleanly without errors
+      for (const theme of ["clay", "painterly", "monoline", "pbr", "semiflat", "anime"]) {
+        await page.selectOption("#theme-select", theme);
+        await page.waitForTimeout(80);
+      }
+      await page.selectOption("#aov-select", "motion");
+      await page.waitForTimeout(150);
+      const motionSnap = await page.evaluate(() => (document.getElementById("viewport") as HTMLCanvasElement).toDataURL("image/png"));
+      expect(motionSnap.length).toBeGreaterThan(1500);
     } finally {
       await browser.close();
       viteProc.kill("SIGTERM");

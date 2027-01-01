@@ -163,6 +163,7 @@ export async function encodePngSequenceWithFfmpeg(opts: {
   fps: RationalFps;
   format: "mp4" | "webm";
   outputPath: string;
+  startFrame?: number;
   audioWavPath?: string;
 }): Promise<string> {
   fs.mkdirSync(path.dirname(path.resolve(opts.outputPath)), { recursive: true });
@@ -174,6 +175,7 @@ export async function encodePngSequenceWithFfmpeg(opts: {
     "-y",
     "-loglevel", "error",
     "-framerate", fpsStr,
+    "-start_number", String(opts.startFrame ?? 0),
     "-i", path.join(opts.framesDir, "frame_%06d.png")
   ];
 

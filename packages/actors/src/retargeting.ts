@@ -61,3 +61,39 @@ export function buildRetargetingMap(source: ActorManifest, target: ActorManifest
     missingStandardBones
   };
 }
+
+export interface RetargetableTrack {
+  name: string;
+}
+
+/**
+ * Remaps a GLTF/Three.js keyframe track name (e.g. "MixamoHips.quaternion") to the target
+ * actor's bone name (e.g. "Hips.quaternion") using a normalized humanoid RetargetingMap.
+ */
+export function retargetTrackName(trackName: string, map: RetargetingMap): string {
+  const dot = trackName.indexOf(".");
+  if (dot <= 0) return trackName;
+  const bone = trackName.slice(0, dot);
+  const prop = trackName.slice(dot);
+  const mapped = map.sourceToTarget[bone];
+  return mapped ? `${mapped}${prop}` : trackName;
+}
+
+/**
+ * Retargets an array of animation tracks in place (returning mapped count).
+ */
+export function retargetAnimationTracks<T extends RetargetableTrack>(
+  tracks: readonly T[],
+  map: RetargetingMap
+): { tracks: T[]; retargetedCount: number } {
+  let retargetedCount = 0;
+  const out = tracks.map((t) => {
+    const nextName = retargetTrackName(t.name, map);
+    if (nextName !== t.name) {
+      retargetedCount++;
+      return { ...t, name: nextName };
+    }
+    return t;
+  });
+  return { tracks: out, retargetedCount };
+}

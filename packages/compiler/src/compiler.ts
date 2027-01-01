@@ -24,6 +24,7 @@ import {
   type LoopMode,
   type InterpolationMode,
   type MatteNodeIR,
+  type PhysicsBodyIR,
   type PropNodeIR,
   type QualityProfile,
   type RationalFps,
@@ -44,6 +45,7 @@ import { defaultComponentRegistry, type ComponentRegistry } from "@omega/html6-c
 import {
   compileUtilitiesCss,
   resolveCascade,
+  type ElementMatchNode,
   type UserStyleRule
 } from "@omega/html6-utilities";
 import { defaultThemeRegistry, type ThemeRegistry } from "@omega/html6-themes";
@@ -54,6 +56,8 @@ import { desugarShorthandHtml6 } from "./shorthand.js";
 export interface CompileOptions {
   file?: string;
   css?: string;
+  /** Optional synchronous local stylesheet resolver for <link rel="stylesheet" href="..."> */
+  resolveStylesheet?: (href: string) => string | undefined;
   strict?: boolean;
   offline?: boolean;
   shorthand?: boolean;
@@ -196,8 +200,36 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     return { ok: false, diagnostics, usedClasses: [], compiledCss: "" };
   }
 
-  // Parse user CSS rules from <style> blocks and explicit options.css
+  // Parse user CSS rules from local <link rel="stylesheet">, <style> blocks, and explicit options.css
   const userRules: UserStyleRule[] = [];
+  for (const link of doc.styleLinks) {
+    const isBuiltInCss = /(?:^|\/)html6(?:-prefixed)?(?:\.min)?\.css$/i.test(link.href);
+    if (/^https?:\/\//i.test(link.href)) {
+      if (offline) {
+        diagnostics.push({
+          code: "H6_UNSAFE_STYLESHEET",
+          severity: "error",
+          message: `Remote stylesheet "${link.href}" is blocked in offline mode.`,
+          location: link.location
+        });
+      }
+      continue;
+    }
+    if (isBuiltInCss) continue;
+    if (options.resolveStylesheet) {
+      const cssContent = options.resolveStylesheet(link.href);
+      if (cssContent !== undefined) {
+        userRules.push(...parseCssRules(cssContent, link.href, 0));
+      } else {
+        diagnostics.push({
+          code: "H6_MISSING_STYLESHEET",
+          severity: "warning",
+          message: `Referenced local stylesheet "${link.href}" could not be loaded.`,
+          location: link.location
+        });
+      }
+    }
+  }
   for (const block of doc.styleBlocks) {
     userRules.push(...parseCssRules(block.content, options.file, block.location.line - 1));
   }
@@ -355,6 +387,13 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
   const pendingTransitions: Array<{ el: ParsedElementNode; afterSceneIndex: number }> = [];
   let cursorFrame = 0;
 
+  const filmMatchNode: ElementMatchNode = {
+    tag: filmEl.tag,
+    id: filmId,
+    classes: filmClasses,
+    attrs: filmEl.attrs
+  };
+
   for (const child of filmEl.children) {
     if (child.tag === "h6-transition") {
       validateElementAttrs(child);
@@ -374,12 +413,22 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       tag: child.tag,
       id: sceneId,
       classes: sceneClasses,
+      attrs: child.attrs,
+      ancestors: [filmMatchNode],
+      inheritedStyles: filmCascade.styles,
       theme: themePack.cssVariables,
       userRules,
       inlineStyle: parseInlineStyle(child.attrs.style),
       location: child.location
     });
     diagnostics.push(...sceneCascade.diagnostics);
+    const sceneMatchNode: ElementMatchNode = {
+      tag: child.tag,
+      id: sceneId,
+      classes: sceneClasses,
+      attrs: child.attrs
+    };
+    const sceneAncestors: ElementMatchNode[] = [filmMatchNode, sceneMatchNode];
 
     let durationFrames = 0;
     try {
@@ -423,7 +472,12 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const cameraIds = new Set<string>();
     const lightIds = new Set<string>();
 
-    const parseStageNode = (node: ParsedElementNode, targetLayer: LayerIR) => {
+    const parseStageNode = (
+      node: ParsedElementNode,
+      targetLayer: LayerIR,
+      parentAncestors: ElementMatchNode[],
+      parentStyles: ResolvedStyles
+    ) => {
       validateElementAttrs(node);
       const classes = splitClasses(node.attrs.class);
       classes.forEach((c) => usedClasses.add(c));
@@ -432,6 +486,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         tag: node.tag,
         id: itemId,
         classes,
+        attrs: node.attrs,
+        ancestors: parentAncestors,
+        inheritedStyles: parentStyles,
         theme: themePack.cssVariables,
         userRules,
         inlineStyle: parseInlineStyle(node.attrs.style),
@@ -456,11 +513,25 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       } else if (node.tag === "h6-prop") {
         const src = node.attrs.src ?? "";
         recordAsset(src, "model", itemId, node.location);
+        let physics: PhysicsBodyIR | undefined;
+        if (node.attrs.physics === "dynamic") {
+          const vel = node.attrs.velocity ? parseVec3(node.attrs.velocity, [0, 0, 0]) : undefined;
+          physics = {
+            mode: "dynamic",
+            mass: Math.max(0.01, Number(node.attrs.mass ?? 1)),
+            restitution: Math.max(0, Math.min(1, Number(node.attrs.restitution ?? 0.45))),
+            linearDamping: 0.02,
+            ...(vel?.valid ? { velocity: vel.value } : {}),
+            groundY: Number(node.attrs["ground-y"] ?? 0),
+            radius: 0.375
+          };
+        }
         const propItem: PropNodeIR = {
           kind: "prop",
           id: itemId,
           src,
           transform,
+          ...(physics ? { physics } : {}),
           styles: cascade.styles,
           location: node.location
         };
@@ -552,6 +623,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           tag: sc.tag,
           id: layerId,
           classes: layerClasses,
+          attrs: sc.attrs,
+          ancestors: sceneAncestors,
+          inheritedStyles: sceneCascade.styles,
           theme: themePack.cssVariables,
           userRules,
           inlineStyle: parseInlineStyle(sc.attrs.style),
@@ -565,18 +639,22 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           styles: layerCascade.styles,
           location: sc.location
         };
+        const layerAncestors: ElementMatchNode[] = [
+          ...sceneAncestors,
+          { tag: sc.tag, id: layerId, classes: layerClasses, attrs: sc.attrs }
+        ];
         for (const itemEl of sc.children) {
-          parseStageNode(itemEl, layer);
+          parseStageNode(itemEl, layer, layerAncestors, layerCascade.styles);
         }
         layers.push(layer);
         continue;
       }
       if (sc.tag === "h6-world" || sc.tag === "h6-prop" || sc.tag === "h6-actor" || sc.tag === "h6-matte") {
-        parseStageNode(sc, ensureImplicitWorldLayer());
+        parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
       if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect") {
-        parseStageNode(sc, ensureImplicitWorldLayer());
+        parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
       if (sc.tag === "h6-camera") {
@@ -588,6 +666,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           tag: sc.tag,
           id: camId,
           classes: camClasses,
+          attrs: sc.attrs,
+          ancestors: sceneAncestors,
+          inheritedStyles: sceneCascade.styles,
           theme: themePack.cssVariables,
           userRules,
           inlineStyle: parseInlineStyle(sc.attrs.style),
@@ -632,6 +713,9 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           tag: sc.tag,
           id: lightId,
           classes: lightClasses,
+          attrs: sc.attrs,
+          ancestors: sceneAncestors,
+          inheritedStyles: sceneCascade.styles,
           theme: themePack.cssVariables,
           userRules,
           inlineStyle: parseInlineStyle(sc.attrs.style),

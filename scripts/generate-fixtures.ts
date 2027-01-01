@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { zipSync } from "fflate";
 import {
   sha256Bytes,
@@ -499,6 +500,106 @@ function main() {
       provenance: "Procedurally generated MIT-licensed prop GLB"
     },
     buildCrateGlb()
+  );
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i]!;
+    for (let k = 0; k < 8; k++) {
+      c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+    }
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(12 + data.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length, false);
+  out[4] = type.charCodeAt(0);
+  out[5] = type.charCodeAt(1);
+  out[6] = type.charCodeAt(2);
+  out[7] = type.charCodeAt(3);
+  out.set(data, 8);
+  view.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)), false);
+  return out;
+}
+
+function buildSkyMattePng(width = 256, height = 144): Uint8Array {
+  const raw = new Uint8Array(height * (1 + width * 4));
+  for (let y = 0; y < height; y++) {
+    const rowOff = y * (1 + width * 4);
+    raw[rowOff] = 0; // filter None
+    const v = y / Math.max(1, height - 1);
+    for (let x = 0; x < width; x++) {
+      const u = x / Math.max(1, width - 1);
+      // Warm dusk sky gradient with layered mountain silhouettes
+      const ridge1 = 0.62 + Math.sin(u * Math.PI * 3.0) * 0.08 + Math.cos(u * Math.PI * 7.0) * 0.03;
+      const ridge2 = 0.74 + Math.sin(u * Math.PI * 5.0 + 1.2) * 0.05;
+      let r: number;
+      let g: number;
+      let b: number;
+      if (v > ridge2) {
+        r = 34;
+        g = 46;
+        b = 64;
+      } else if (v > ridge1) {
+        r = 68;
+        g = 78;
+        b = 112;
+      } else {
+        const t = Math.min(1, v / 0.68);
+        r = Math.round(48 + t * 204);
+        g = Math.round(88 + t * 116);
+        b = Math.round(168 - t * 38);
+      }
+      const px = rowOff + 1 + x * 4;
+      raw[px] = r;
+      raw[px + 1] = g;
+      raw[px + 2] = b;
+      raw[px + 3] = 255;
+    }
+  }
+
+  const ihdr = new Uint8Array(13);
+  const ihdrView = new DataView(ihdr.buffer);
+  ihdrView.setUint32(0, width, false);
+  ihdrView.setUint32(4, height, false);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const idat = new Uint8Array(zlib.deflateSync(raw));
+  const sig = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+  const c1 = pngChunk("IHDR", ihdr);
+  const c2 = pngChunk("IDAT", idat);
+  const c3 = pngChunk("IEND", new Uint8Array(0));
+  const out = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+  let off = 0;
+  for (const part of [sig, c1, c2, c3]) {
+    out.set(part, off);
+    off += part.length;
+  }
+  return out;
+}
+
+  // 1b. Procedural matte painting PNG texture
+  writeAndRecord(
+    lockAssets,
+    {
+      id: "sky-matte",
+      version: "1",
+      kind: "texture",
+      path: "assets/sky-matte.png",
+      license: "MIT",
+      author: "Omega HTML6 Contributors",
+      compatibleThemes: ["semiflat", "anime", "painterly", "monoline", "clay", "pbr"],
+      provenance: "Procedurally generated MIT-licensed 2.5D matte backdrop PNG"
+    },
+    buildSkyMattePng(256, 144)
   );
 
   // 2. 48 kHz WAV audio stems

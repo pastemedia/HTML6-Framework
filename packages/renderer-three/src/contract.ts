@@ -48,6 +48,7 @@ export interface RendererAdapter {
   setTheme(theme: ThemePack): void;
   setAovMode?(mode: AovRenderMode): void;
   setGuides?(mode: CompositionGuideMode): void;
+  setTileViewport?(tile: { fullWidth: number; fullHeight: number; x: number; y: number; width: number; height: number } | undefined): void;
   resize(width: number, height: number): void;
   renderFrame(state: EvaluatedFrameState, ir: SceneIR): Promise<void>;
   captureFrame(format?: "rgba" | "png-data-url"): Promise<FrameCaptureResult>;

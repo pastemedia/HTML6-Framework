@@ -17,15 +17,22 @@
 <body>
   <div class="player-shell">
     <div class="bar" style="justify-content: space-between;">
-      <strong>HTML6 Portable Film Player</strong>
-      <label class="btn">Open .aiv or .html <input id="file-input" type="file" accept=".aiv,.html" hidden></label>
+      <div>
+        <strong>HTML6 Portable Film Player</strong>
+        <span class="meta"> — Independent declarative film framework (not a browser standard)</span>
+      </div>
+      <div class="bar">
+        <button id="demo-btn">Load Sample Film</button>
+        <label class="btn">Open .aiv or .html <input id="file-input" type="file" accept=".aiv,.html" hidden></label>
+      </div>
     </div>
     <canvas id="player-canvas" width="960" height="540"></canvas>
     <div class="bar">
       <button id="play-btn">Play</button>
       <button id="pause-btn">Pause</button>
+      <button id="mute-btn">Mute</button>
       <input id="scrub" type="range" min="0" max="239" value="0">
-      <span id="status" class="meta">Ready — drop or select an .aiv archive</span>
+      <span id="status" class="meta">Loading sample film...</span>
     </div>
   </div>
   <script type="module" src="/src/main.ts"></script>

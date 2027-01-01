@@ -9,6 +9,7 @@ import {
   type EffectIR,
   type KeyframeIR,
   type KeyframeProperty,
+  type LoopMode,
   type SceneIR,
   type SceneNodeIR,
   type ShotIR,
@@ -18,11 +19,13 @@ import {
   type WeatherType
 } from "@omega/html6-ir";
 import { computeBlendWeight, easeValue, lerp, lerpVec3 } from "./interpolation.js";
+import { bakePhysicsTrack, sampleBakedPhysics, type BakedPhysicsTrack } from "./physics.js";
 
 export interface ActiveActionState {
   actionId: string;
   clip: string;
   clipTimeSeconds: number;
+  loop: LoopMode;
   weight: number;
   additive: boolean;
   priority: number;
@@ -35,6 +38,13 @@ export interface EvaluatedObjectState {
   src: string;
   transform: TransformIR;
   opacity: number;
+  roughness?: number;
+  metalness?: number;
+  costume?: string;
+  matteDepth?: number;
+  matteParallax?: number;
+  matteWidth?: number;
+  matteHeight?: number;
   emotion: string;
   lookAtTarget?: string;
   actions: ActiveActionState[];
@@ -52,6 +62,8 @@ export interface ActiveTransitionState {
   progress: number; // [0, 1]
   fromSceneId: string;
   toSceneId: string;
+  fromSceneFrame: number;
+  toSceneFrame: number;
 }
 
 export interface ActiveSubtitleState {
@@ -71,14 +83,53 @@ export interface EvaluatedFrameState {
   activeShot?: ActiveShotState;
   activeTransition?: ActiveTransitionState;
   objects: Record<string, EvaluatedObjectState>;
-  cameraOverrides: Record<string, { focalLengthMm?: number }>;
+  cameraOverrides: Record<string, { focalLengthMm?: number; aperture?: number }>;
   lightOverrides: Record<string, { intensity?: number }>;
   activeDialogues: DialogueIR[];
   activeSubtitles: ActiveSubtitleState[];
   activeEffects: EffectIR[];
   weather: WeatherType;
   colorGrade: ColorGradePreset;
+  fogDensity?: number;
   seed: number;
+}
+
+// Weak-cached baked physics tracks per SceneIR so seeking is O(1) and deterministic
+const bakedPhysicsCache = new WeakMap<SceneIR, Map<string, BakedPhysicsTrack>>();
+
+function getBakedPhysicsForProp(ir: SceneIR, scene: SceneNodeIR, propId: string): BakedPhysicsTrack | undefined {
+  let sceneMap = bakedPhysicsCache.get(ir);
+  if (!sceneMap) {
+    sceneMap = new Map();
+    bakedPhysicsCache.set(ir, sceneMap);
+  }
+  const key = `${scene.id}:${propId}`;
+  const cached = sceneMap.get(key);
+  if (cached) return cached;
+
+  for (const layer of scene.layers) {
+    for (const item of layer.items) {
+      if (item.kind === "prop" && item.id === propId && item.physics?.mode === "dynamic") {
+        const track = bakePhysicsTrack(
+          {
+            id: item.id,
+            initialPosition: item.transform.position,
+            ...(item.physics.velocity ? { initialVelocity: item.physics.velocity } : {}),
+            mass: item.physics.mass,
+            restitution: item.physics.restitution,
+            linearDamping: item.physics.linearDamping,
+            groundY: item.physics.groundY,
+            radius: item.physics.radius
+          },
+          scene.durationFrames,
+          ir.film.fps
+        );
+        sceneMap.set(key, track);
+        return track;
+      }
+    }
+  }
+  return undefined;
 }
 
 function getEmotionMorphs(emotion: string): Record<string, number> {
@@ -137,19 +188,22 @@ export function findSceneForFrame(ir: SceneIR, frame: number): SceneNodeIR {
 }
 
 /**
- * Deterministically evaluates the complete scene state at integer frame index `n`
- * using exact time `n * fps.den / fps.num` with zero dependence on prior frame history.
+ * Deterministically evaluates a specific scene at a local frame index.
+ * Used directly by dual-scene crossfade transitions as well as normal frame evaluation.
  */
-export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameState {
-  const frame = Math.max(0, Math.min(Math.max(0, ir.film.totalFrames - 1), Math.trunc(rawFrame)));
+export function evaluateSceneAtLocalFrame(
+  ir: SceneIR,
+  scene: SceneNodeIR,
+  rawLocalFrame: number,
+  includeTransition = true
+): EvaluatedFrameState {
   const fps = ir.film.fps;
+  const sceneLocalFrame = Math.max(0, Math.min(Math.max(0, scene.durationFrames - 1), Math.trunc(rawLocalFrame)));
+  const frame = scene.startFrame + sceneLocalFrame;
   const timeSeconds = frameToSeconds(frame, fps);
-  const scene = findSceneForFrame(ir, frame);
-  const sceneLocalFrame = frame - scene.startFrame;
   const sceneLocalSeconds = frameToSeconds(sceneLocalFrame, fps);
   const keyframes = scene.timeline.keyframes ?? [];
 
-  // Active shot resolved by explicit priority DESC, then later declaration wins
   const activeShots = scene.timeline.shots.filter((s) =>
     isFrameInRange(sceneLocalFrame, s.startFrame, s.endFrame)
   );
@@ -166,32 +220,40 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
       }
     : undefined;
 
-  // Transition evaluation near scene boundaries
   let activeTransition: ActiveTransitionState | undefined;
-  for (const tr of ir.transitions) {
-    if (tr.durationFrames <= 0) continue;
-    if (tr.toScene === scene.id && sceneLocalFrame < tr.durationFrames) {
-      activeTransition = {
-        transition: tr,
-        progress: (sceneLocalFrame + 0.5) / tr.durationFrames,
-        fromSceneId: tr.fromScene,
-        toSceneId: tr.toScene
-      };
-      break;
-    }
-    if (tr.fromScene === scene.id && sceneLocalFrame >= scene.durationFrames - tr.durationFrames) {
-      const into = sceneLocalFrame - (scene.durationFrames - tr.durationFrames);
-      activeTransition = {
-        transition: tr,
-        progress: (into + 0.5) / tr.durationFrames,
-        fromSceneId: tr.fromScene,
-        toSceneId: tr.toScene
-      };
-      break;
+  if (includeTransition) {
+    for (const tr of ir.transitions) {
+      if (tr.durationFrames <= 0) continue;
+      const fromSc = ir.scenes.find((s) => s.id === tr.fromScene);
+      const toSc = ir.scenes.find((s) => s.id === tr.toScene);
+      if (!fromSc || !toSc) continue;
+
+      if (tr.toScene === scene.id && sceneLocalFrame < tr.durationFrames) {
+        activeTransition = {
+          transition: tr,
+          progress: (sceneLocalFrame + 0.5) / tr.durationFrames,
+          fromSceneId: tr.fromScene,
+          toSceneId: tr.toScene,
+          fromSceneFrame: Math.max(0, fromSc.durationFrames - 1),
+          toSceneFrame: sceneLocalFrame
+        };
+        break;
+      }
+      if (tr.fromScene === scene.id && sceneLocalFrame >= scene.durationFrames - tr.durationFrames) {
+        const into = sceneLocalFrame - (scene.durationFrames - tr.durationFrames);
+        activeTransition = {
+          transition: tr,
+          progress: (into + 0.5) / tr.durationFrames,
+          fromSceneId: tr.fromScene,
+          toSceneId: tr.toScene,
+          fromSceneFrame: sceneLocalFrame,
+          toSceneFrame: Math.min(Math.max(0, toSc.durationFrames - 1), into)
+        };
+        break;
+      }
     }
   }
 
-  // Evaluate objects (world, props, actors, mattes)
   const objects: Record<string, EvaluatedObjectState> = {};
   for (const layer of scene.layers) {
     for (const item of layer.items) {
@@ -209,10 +271,19 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
       let currentRot = baseTransform.rotation;
       let currentScale = baseTransform.scale;
       let opacity = Number(item.styles["--h6-opacity"] ?? 1);
+      const roughnessRaw = item.styles["--h6-roughness"];
+      const metalnessRaw = item.styles["--h6-metalness"];
       let emotion = item.kind === "actor" ? item.emotion ?? "neutral" : "neutral";
       let lookAtTarget = item.kind === "actor" ? item.lookAtTarget : undefined;
 
-      // Sort all actions for this target by startFrame then priority so past move-to actions persist deterministically
+      // Apply deterministic baked rigid-body physics for dynamic props
+      if (item.kind === "prop" && item.physics?.mode === "dynamic") {
+        const track = getBakedPhysicsForProp(ir, scene, item.id);
+        if (track) {
+          currentPos = sampleBakedPhysics(track, sceneLocalFrame).position;
+        }
+      }
+
       const targetActions: ActionIR[] = scene.timeline.actions
         .filter((a) => a.target === item.id)
         .sort((a, b) => a.startFrame - b.startFrame || a.priority - b.priority);
@@ -228,18 +299,10 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
           const span = Math.max(1, act.endFrame - act.startFrame);
           const normT = (sceneLocalFrame - act.startFrame) / span;
           const eased = easeValue(normT, act.interpolation);
-          if (act.moveTo) {
-            currentPos = lerpVec3(currentPos, act.moveTo, eased);
-          }
-          if (act.rotateTo) {
-            currentRot = lerpVec3(currentRot, act.rotateTo, eased);
-          }
-          if (act.emotion) {
-            emotion = act.emotion;
-          }
-          if (act.lookAtTarget) {
-            lookAtTarget = act.lookAtTarget;
-          }
+          if (act.moveTo) currentPos = lerpVec3(currentPos, act.moveTo, eased);
+          if (act.rotateTo) currentRot = lerpVec3(currentRot, act.rotateTo, eased);
+          if (act.emotion) emotion = act.emotion;
+          if (act.lookAtTarget) lookAtTarget = act.lookAtTarget;
           const weight = computeBlendWeight(
             sceneLocalFrame,
             act.startFrame,
@@ -251,6 +314,7 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
             actionId: act.id,
             clip: act.clip,
             clipTimeSeconds: frameToSeconds(sceneLocalFrame - act.startFrame, fps) * act.speed,
+            loop: act.loop,
             weight,
             additive: act.additive,
             priority: act.priority,
@@ -259,7 +323,6 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
         }
       }
 
-      // Explicit timeline keyframes override defaults/actions (Spec §5 highest precedence)
       if (keyframes.length > 0) {
         const kfPos = sampleKeyframeTrack(keyframes, item.id, "position", sceneLocalFrame);
         if (Array.isArray(kfPos)) currentPos = kfPos as Vec3;
@@ -284,6 +347,17 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
           visible: baseTransform.visible
         },
         opacity,
+        ...(roughnessRaw !== undefined ? { roughness: Number(roughnessRaw) } : {}),
+        ...(metalnessRaw !== undefined ? { metalness: Number(metalnessRaw) } : {}),
+        ...(item.kind === "actor" && item.costume ? { costume: item.costume } : {}),
+        ...(item.kind === "matte"
+          ? {
+              matteDepth: item.depth,
+              matteParallax: item.parallax ?? 0.3,
+              matteWidth: item.width ?? 36,
+              matteHeight: item.height ?? 20
+            }
+          : {}),
         emotion,
         ...(lookAtTarget ? { lookAtTarget } : {}),
         actions: activeActions,
@@ -292,16 +366,19 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     }
   }
 
-  // Camera & light keyframe overrides
-  const cameraOverrides: Record<string, { focalLengthMm?: number }> = {};
+  const cameraOverrides: Record<string, { focalLengthMm?: number; aperture?: number }> = {};
   const lightOverrides: Record<string, { intensity?: number }> = {};
-  if (keyframes.length > 0) {
-    for (const cam of scene.cameras) {
-      const fl = sampleKeyframeTrack(keyframes, cam.id, "focalLength", sceneLocalFrame);
-      if (typeof fl === "number" && fl > 0) {
-        cameraOverrides[cam.id] = { focalLengthMm: fl };
-      }
+  for (const cam of scene.cameras) {
+    const fl = keyframes.length > 0 ? sampleKeyframeTrack(keyframes, cam.id, "focalLength", sceneLocalFrame) : undefined;
+    const apRaw = cam.styles["--h6-aperture"];
+    if ((typeof fl === "number" && fl > 0) || apRaw !== undefined) {
+      cameraOverrides[cam.id] = {
+        ...(typeof fl === "number" && fl > 0 ? { focalLengthMm: fl } : {}),
+        ...(apRaw !== undefined ? { aperture: Number(apRaw) } : {})
+      };
     }
+  }
+  if (keyframes.length > 0) {
     for (const light of scene.lights) {
       const inten = sampleKeyframeTrack(keyframes, light.id, "lightIntensity", sceneLocalFrame);
       if (typeof inten === "number" && inten >= 0) {
@@ -310,7 +387,6 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     }
   }
 
-  // Active dialogues and subtitle bindings
   const activeDialogues = scene.timeline.dialogues.filter((d) =>
     isFrameInRange(sceneLocalFrame, d.startFrame, d.endFrame)
   );
@@ -342,6 +418,9 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     isFrameInRange(sceneLocalFrame, ef.startFrame, ef.endFrame)
   );
 
+  const fogRaw = scene.styles["--h6-fog-density"] ?? ir.film.styles?.["--h6-fog-density"];
+  const fogDensity = fogRaw !== undefined ? Number(fogRaw) : undefined;
+
   return {
     frame,
     timeSeconds,
@@ -358,13 +437,20 @@ export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameStat
     activeEffects,
     weather: scene.weather ?? "clear",
     colorGrade: scene.colorGrade ?? "none",
+    ...(fogDensity !== undefined && Number.isFinite(fogDensity) ? { fogDensity } : {}),
     seed: ir.film.seed
   };
 }
 
 /**
- * Deterministic SHA-256 hash of an evaluated frame state for repeatable-seek tests.
+ * Deterministically evaluates the complete scene state at integer frame index `n`.
  */
+export function evaluateFrame(ir: SceneIR, rawFrame: number): EvaluatedFrameState {
+  const frame = Math.max(0, Math.min(Math.max(0, ir.film.totalFrames - 1), Math.trunc(rawFrame)));
+  const scene = findSceneForFrame(ir, frame);
+  return evaluateSceneAtLocalFrame(ir, scene, frame - scene.startFrame, true);
+}
+
 export function computeFrameStateHash(state: EvaluatedFrameState): string {
   return sha256String(canonicalJsonStringify(state));
 }

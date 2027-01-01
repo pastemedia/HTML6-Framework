@@ -80,6 +80,9 @@ importers:
       '@omega/html6-ai-sdk':
         specifier: workspace:*
         version: link:../../packages/ai-sdk
+      '@omega/html6-aiv':
+        specifier: workspace:*
+        version: link:../../packages/aiv
       '@omega/html6-themes':
         specifier: workspace:*
         version: link:../../packages/themes

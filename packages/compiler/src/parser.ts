@@ -12,6 +12,7 @@ export interface ParsedElementNode {
 export interface ParsedDocument {
   film?: ParsedElementNode;
   styleBlocks: Array<{ content: string; location: SourceLocation }>;
+  styleLinks: Array<{ href: string; location: SourceLocation }>;
   scripts: Array<{ src?: string; inline: boolean; location: SourceLocation }>;
 }
 
@@ -78,6 +79,7 @@ function convertElement(node: P5Node, file?: string): ParsedElementNode {
 export function parseHtml6Document(html: string, file?: string): ParsedDocument {
   const doc = parse5.parse(html, { sourceCodeLocationInfo: true }) as unknown as P5Node;
   const styleBlocks: ParsedDocument["styleBlocks"] = [];
+  const styleLinks: ParsedDocument["styleLinks"] = [];
   const scripts: ParsedDocument["scripts"] = [];
   let film: ParsedElementNode | undefined;
 
@@ -88,6 +90,12 @@ export function parseHtml6Document(html: string, file?: string): ParsedDocument 
         content: extractText(node),
         location: toLocation(node, file)
       });
+    } else if (tag === "link") {
+      const rel = node.attrs?.find((a) => a.name.toLowerCase() === "rel")?.value?.toLowerCase();
+      const href = node.attrs?.find((a) => a.name.toLowerCase() === "href")?.value;
+      if (rel === "stylesheet" && href) {
+        styleLinks.push({ href, location: toLocation(node, file) });
+      }
     } else if (tag === "script") {
       const src = node.attrs?.find((a) => a.name.toLowerCase() === "src")?.value;
       scripts.push({
@@ -108,6 +116,7 @@ export function parseHtml6Document(html: string, file?: string): ParsedDocument 
   return {
     ...(film ? { film } : {}),
     styleBlocks,
+    styleLinks,
     scripts
   };
 }
@@ -141,6 +150,7 @@ export function parseDomElement(rootEl: Element): ParsedDocument {
   };
 
   const styleBlocks: ParsedDocument["styleBlocks"] = [];
+  const styleLinks: ParsedDocument["styleLinks"] = [];
   if (rootEl.ownerDocument) {
     for (const styleEl of Array.from(rootEl.ownerDocument.querySelectorAll("style"))) {
       styleBlocks.push({
@@ -148,11 +158,16 @@ export function parseDomElement(rootEl: Element): ParsedDocument {
         location: { line: 1, column: 1 }
       });
     }
+    for (const linkEl of Array.from(rootEl.ownerDocument.querySelectorAll('link[rel="stylesheet"]'))) {
+      const href = linkEl.getAttribute("href");
+      if (href) styleLinks.push({ href, location: { line: 1, column: 1 } });
+    }
   }
 
   return {
     film: convertDom(rootEl),
     styleBlocks,
+    styleLinks,
     scripts: []
   };
 }

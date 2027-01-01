@@ -15,6 +15,7 @@
   "dependencies": {
     "@omega/html6": "workspace:*",
     "@omega/html6-ai-sdk": "workspace:*",
+    "@omega/html6-aiv": "workspace:*",
     "@omega/html6-themes": "workspace:*"
   }
 }

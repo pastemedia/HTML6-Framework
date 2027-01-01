@@ -6,6 +6,7 @@ import {
 import { compileHtml6, validateHtml6, type CompileOptions, type CompileResult } from "@omega/html6-compiler";
 import { evaluateFrame, type EvaluatedFrameState } from "@omega/html6-timeline";
 import { resolveTheme } from "@omega/html6-themes";
+import { WebAudioPreviewPlayer } from "@omega/html6-audio";
 import { AssetResolver, type LoadedAsset } from "@omega/html6-assets";
 import type { FrameCaptureResult, RendererAdapter } from "@omega/html6-renderer-three";
 import { createRenderer } from "./plugins.js";
@@ -25,6 +26,7 @@ export interface CreateFilmOptions extends CompileOptions {
   backend?: string;
   seed?: number;
   offline?: boolean;
+  enableAudio?: boolean;
   canvas?: HTMLCanvasElement;
   assetResolver?: AssetResolver;
   renderer?: RendererAdapter;
@@ -58,6 +60,8 @@ export class FilmInstance {
   private readonly canvas: HTMLCanvasElement | undefined;
   private readonly exportAdapter: CreateFilmOptions["exportAdapter"];
   private readonly backend: string;
+  private readonly enableAudio: boolean;
+  private audioPlayer: WebAudioPreviewPlayer | undefined;
 
   private prepared = false;
   private playing = false;
@@ -79,6 +83,7 @@ export class FilmInstance {
     this.diagnostics = compiled.diagnostics;
     this.compiledCss = compiled.compiledCss;
     this.backend = options.backend ?? "auto";
+    this.enableAudio = options.enableAudio ?? false;
     this.canvas = options.canvas;
     this.assetResolver = options.assetResolver;
     this.renderer = options.renderer;
@@ -146,6 +151,23 @@ export class FilmInstance {
       await adapter.loadScene(this.ir, signal);
     }
 
+    if (this.enableAudio && this.assetResolver && typeof globalThis.AudioContext !== "undefined") {
+      try {
+        const player = new WebAudioPreviewPlayer();
+        const resolver = this.assetResolver;
+        const ok = await player.prepare(this.ir, async (uri) => {
+          try {
+            return (await resolver.resolve(uri)).bytes;
+          } catch {
+            return undefined;
+          }
+        });
+        if (ok) this.audioPlayer = player;
+      } catch {
+        // AudioContext may be blocked until user gesture; fail silently
+      }
+    }
+
     this.prepared = true;
     this.emit("ready", { ir: this.ir, totalFrames: this.ir.film.totalFrames });
   }
@@ -164,8 +186,24 @@ export class FilmInstance {
     this.renderer?.setGuides?.(mode);
   }
 
+  setTileViewport(tile: { fullWidth: number; fullHeight: number; x: number; y: number; width: number; height: number } | undefined): void {
+    this.renderer?.setTileViewport?.(tile);
+  }
+
+  setMuted(muted: boolean): void {
+    this.audioPlayer?.setMuted(muted);
+  }
+
+  setVolume(vol: number): void {
+    this.audioPlayer?.setVolume(vol);
+  }
+
   capabilities() {
     return this.renderer?.capabilities();
+  }
+
+  getAllocatedResourceCount() {
+    return this.renderer?.getAllocatedResourceCount() ?? { geometries: 0, materials: 0, textures: 0 };
   }
 
   evaluate(frame: number): EvaluatedFrameState {
@@ -225,6 +263,7 @@ export class FilmInstance {
     this.playing = true;
     this.playStartPerfMs = typeof performance !== "undefined" ? performance.now() : Date.now();
     this.playStartFrame = this.currentFrame;
+    this.audioPlayer?.playFromFrame(this.currentFrame, this.ir);
     const fpsFloat = fpsToFloat(this.ir.film.fps);
 
     const step = () => {
@@ -252,6 +291,7 @@ export class FilmInstance {
 
   pause(): void {
     this.playing = false;
+    this.audioPlayer?.stop();
     if (this.rafHandle !== undefined && typeof cancelAnimationFrame !== "undefined") {
       cancelAnimationFrame(this.rafHandle);
       this.rafHandle = undefined;
@@ -273,6 +313,8 @@ export class FilmInstance {
 
   dispose(): void {
     this.pause();
+    this.audioPlayer?.dispose();
+    this.audioPlayer = undefined;
     this.renderer?.dispose();
     this.renderer = undefined;
     this.listeners.clear();

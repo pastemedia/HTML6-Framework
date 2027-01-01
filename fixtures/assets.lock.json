@@ -131,6 +131,25 @@
       "sha256": "3efc240ee8f646d7f340d608e9488bf91268c9d95836778bf7b10e726e0dd952",
       "size": 1588
     },
+    "sky-matte@1": {
+      "id": "sky-matte",
+      "version": "1",
+      "kind": "texture",
+      "path": "assets/sky-matte.png",
+      "license": "MIT",
+      "author": "Omega HTML6 Contributors",
+      "compatibleThemes": [
+        "semiflat",
+        "anime",
+        "painterly",
+        "monoline",
+        "clay",
+        "pbr"
+      ],
+      "provenance": "Procedurally generated MIT-licensed 2.5D matte backdrop PNG",
+      "sha256": "1a65b4df6fcec927756b1cc2f80459a012e64726e85e33079886b123783386c2",
+      "size": 1341
+    },
     "line01@1": {
       "id": "line01",
       "version": "1",

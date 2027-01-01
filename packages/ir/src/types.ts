@@ -94,11 +94,22 @@ export interface WorldNodeIR {
   location?: SourceLocation;
 }
 
+export interface PhysicsBodyIR {
+  mode: "static" | "dynamic";
+  mass: number;
+  restitution: number;
+  linearDamping: number;
+  velocity?: Vec3;
+  groundY: number;
+  radius: number;
+}
+
 export interface PropNodeIR {
   kind: "prop";
   id: string;
   src: string;
   transform: TransformIR;
+  physics?: PhysicsBodyIR;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
