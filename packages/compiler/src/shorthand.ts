@@ -12,6 +12,7 @@ export const SHORTHAND_TAGS = [
   "world",
   "prop",
   "matte",
+  "cutout",
   "actor",
   "camera",
   "light",

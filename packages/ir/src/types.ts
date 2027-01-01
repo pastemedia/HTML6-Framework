@@ -153,11 +153,27 @@ export interface MatteNodeIR {
   parallax?: number;
   width?: number;
   height?: number;
+  transform?: TransformIR;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
 
-export type LayerItemIR = WorldNodeIR | PropNodeIR | ActorNodeIR | MatteNodeIR;
+export interface CutoutNodeIR {
+  kind: "cutout";
+  id: string;
+  src: string;
+  transform: TransformIR;
+  width: number;
+  height: number;
+  parallax?: number;
+  posterizeFps?: number;
+  boil?: number;
+  shadow?: boolean;
+  styles: ResolvedStyles;
+  location?: SourceLocation;
+}
+
+export type LayerItemIR = WorldNodeIR | PropNodeIR | ActorNodeIR | MatteNodeIR | CutoutNodeIR;
 
 export interface LayerIR {
   id: string;
@@ -301,6 +317,8 @@ export interface GraphicIR {
   css?: string;
   fontFamily?: string;
   fontSrc?: string;
+  imageAssets?: string[];
+  posterizeFps?: number;
   props: Record<string, string | number | boolean>;
   styles: ResolvedStyles;
   location?: SourceLocation;
@@ -388,6 +406,7 @@ export interface SceneNodeIR {
   subtitles: SubtitleIR[];
   weather?: WeatherType;
   colorGrade?: ColorGradePreset;
+  posterizeFps?: number;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }

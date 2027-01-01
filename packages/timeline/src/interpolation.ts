@@ -100,3 +100,46 @@ export function computeBlendWeight(
   }
   return clamp01(weight);
 }
+
+/**
+ * Quantizes an integer scene-local frame to a lower stop-motion cadence (e.g. 8 or 12 fps
+ * inside a 24/30 fps film) for authentic collage / cutout "posterize time" playback.
+ */
+export function quantizeFrame(
+  localFrame: number,
+  fps: { readonly num: number; readonly den: number },
+  posterizeFps?: number
+): number {
+  if (!posterizeFps || !Number.isFinite(posterizeFps) || posterizeFps <= 0) {
+    return localFrame;
+  }
+  const filmFps = fps.num / Math.max(1, fps.den);
+  if (posterizeFps >= filmFps) return localFrame;
+  const step = filmFps / posterizeFps;
+  const bucket = Math.floor(Math.max(0, localFrame) / step);
+  return Math.max(0, Math.floor(bucket * step));
+}
+
+/**
+ * Deterministic seeded micro-jitter ("paper boil" / cutout wiggle) evaluated at a quantized
+ * stop-motion step bucket so collage cutouts feel hand-animated without breaking determinism.
+ */
+export function computePaperBoilOffset(
+  stepBucket: number,
+  seed: number,
+  boil: number
+): { dx: number; dy: number; drz: number } {
+  const amp = Math.max(0, Math.min(1, boil));
+  if (amp <= 0) return { dx: 0, dy: 0, drz: 0 };
+  const hash = (salt: number): number => {
+    let x = ((stepBucket + 1) * 374761393 + seed * 668265263 + salt * 1442695041) | 0;
+    x = Math.imul(x ^ (x >>> 13), 1274126177);
+    x = x ^ (x >>> 16);
+    return ((x >>> 0) / 4294967295) * 2 - 1; // [-1, 1]
+  };
+  return {
+    dx: Number((hash(1) * 0.045 * amp).toFixed(5)),
+    dy: Number((hash(2) * 0.045 * amp).toFixed(5)),
+    drz: Number((hash(3) * 2.2 * amp).toFixed(4))
+  };
+}

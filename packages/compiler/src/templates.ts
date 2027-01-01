@@ -241,3 +241,39 @@ export function sanitizeGraphicMarkup(rawHtml: string, offline = true): string {
   }
   return out.trim();
 }
+
+function isInlinableImageUri(uri: string): boolean {
+  const trimmed = uri.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("data:") || trimmed.startsWith("#")) return false;
+  if (/^(?:https?:|blob:|about:|javascript:|blocked:)/i.test(trimmed)) return false;
+  if (trimmed.includes("{{")) return false;
+  return true;
+}
+
+/**
+ * Extracts deduplicated local or `asset:` image URIs referenced by `<img>`, SVG `<image>`,
+ * or CSS `url(...)` inside sanitized `<h6-graphic>` markup so the renderer can preload and
+ * inline them as base64 data URIs inside the sandboxed SVG `<foreignObject>`.
+ */
+export function extractGraphicImageUris(html: string, css = ""): string[] {
+  const found = new Set<string>();
+  const combined = css ? `${html}\n${css}` : html;
+
+  // <img ... src="..."> and <image ... href="..." / xlink:href="...">
+  const tagAttrRe = /<(?:img|image)\b[^>]*?\b(?:src|href|xlink:href)\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
+  let m: RegExpExecArray | null;
+  while ((m = tagAttrRe.exec(html)) !== null) {
+    const uri = (m[1] ?? m[2] ?? "").trim();
+    if (isInlinableImageUri(uri)) found.add(uri);
+  }
+
+  // CSS url(...) inside <style> or inline style attributes
+  const cssUrlRe = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)'"\s]+))\s*\)/gi;
+  while ((m = cssUrlRe.exec(combined)) !== null) {
+    const uri = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (isInlinableImageUri(uri)) found.add(uri);
+  }
+
+  return Array.from(found);
+}

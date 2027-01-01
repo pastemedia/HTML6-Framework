@@ -59,7 +59,7 @@ interface LoadedGltfAsset {
 
 interface InstantiatedSceneObject {
   id: string;
-  kind: "world" | "prop" | "actor" | "matte";
+  kind: "world" | "prop" | "actor" | "matte" | "cutout";
   numericId: number;
   root: THREE.Object3D;
   headNode?: THREE.Object3D;
@@ -85,6 +85,16 @@ interface TrackedLight {
 }
 
 const WEATHER_PARTICLE_COUNT = 700;
+
+function detectImageMime(pathOrUri: string): string {
+  const lower = pathOrUri.toLowerCase();
+  if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".svg")) return "image/svg+xml";
+  if (lower.endsWith(".gif")) return "image/gif";
+  if (lower.endsWith(".avif")) return "image/avif";
+  return "image/png";
+}
 
 function createSkyDome(theme: ThemePack): THREE.Mesh {
   const geo = new THREE.SphereGeometry(180, 24, 16);
@@ -159,6 +169,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private readonly gltfLoader = new GLTFLoader();
   private readonly videoManager = new VideoLayerSurfaceManager();
   private readonly loadedFontDataUris: Record<string, string> = {};
+  private readonly loadedImageDataUris: Record<string, string> = {};
   private readonly loadedAssets = new Map<string, LoadedGltfAsset>();
   private readonly loadedTextures = new Map<string, THREE.Texture>();
   private readonly loadedVisemes = new Map<string, VisemeTrack>();
@@ -367,9 +378,10 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       const loaded = await this.assetResolver.resolve(uri);
       const copy = new Uint8Array(loaded.bytes.byteLength);
       copy.set(loaded.bytes);
-      const blob = new Blob([copy.buffer]);
+      const mime = detectImageMime(loaded.entry?.path ?? loaded.uri);
+      const blob = new Blob([copy.buffer], { type: mime });
       let tex: THREE.Texture;
-      if (typeof createImageBitmap === "function") {
+      if (typeof createImageBitmap === "function" && mime !== "image/svg+xml") {
         const bitmap = await createImageBitmap(blob);
         tex = new THREE.Texture(bitmap);
       } else {
@@ -430,26 +442,51 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   }
 
   private createFallbackMesh(
-    kind: "world" | "prop" | "actor" | "matte",
+    kind: "world" | "prop" | "actor" | "matte" | "cutout",
     id: string,
     matteW = 36,
     matteH = 20,
     matteTex?: THREE.Texture,
-    srcHint = ""
+    srcHint = "",
+    cutoutShadow = true
   ): THREE.Object3D {
     const group = new THREE.Group();
     group.name = id;
     if (kind === "matte") {
-      const plane = new THREE.Mesh(
-        new THREE.PlaneGeometry(matteW, matteH),
-        new THREE.MeshBasicMaterial({
-          color: matteTex ? "#ffffff" : "#7aa0c4",
-          ...(matteTex ? { map: matteTex, transparent: true } : {}),
-          side: THREE.DoubleSide
-        })
-      );
+      const mat = new THREE.MeshBasicMaterial({
+        color: matteTex ? "#ffffff" : "#7aa0c4",
+        ...(matteTex ? { map: matteTex, transparent: true } : {}),
+        side: THREE.DoubleSide
+      });
+      if (matteTex) mat.userData.__h6PreserveAlpha = true;
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(matteW, matteH), mat);
       plane.position.y = matteH * 0.4;
       group.add(plane);
+    } else if (kind === "cutout") {
+      const planeMat = new THREE.MeshBasicMaterial({
+        color: matteTex ? "#ffffff" : "#f4ebd0",
+        ...(matteTex ? { map: matteTex, transparent: true, alphaTest: 0.01 } : {}),
+        side: THREE.DoubleSide
+      });
+      if (matteTex) planeMat.userData.__h6PreserveAlpha = true;
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(matteW, matteH), planeMat);
+      group.add(plane);
+
+      if (cutoutShadow) {
+        const shadowMat = new THREE.MeshBasicMaterial({
+          color: "#0b1120",
+          ...(matteTex ? { map: matteTex } : {}),
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+          side: THREE.DoubleSide
+        });
+        shadowMat.userData.__h6PreserveAlpha = true;
+        shadowMat.userData.__h6BaseOpacity = 0.28;
+        const shadowPlane = new THREE.Mesh(new THREE.PlaneGeometry(matteW, matteH), shadowMat);
+        shadowPlane.position.set(0.06, -0.06, -0.04);
+        group.add(shadowPlane);
+      }
     } else if (kind === "world") {
       const ground = new THREE.Mesh(
         new THREE.PlaneGeometry(40, 40),
@@ -609,6 +646,21 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           if (item.kind === "matte") {
             const matteTex = await this.loadMatteTexture(item.src);
             root = this.createFallbackMesh("matte", item.id, item.width, item.height, matteTex);
+          } else if (item.kind === "cutout") {
+            const cutoutTex = await this.loadMatteTexture(item.src);
+            root = this.createFallbackMesh(
+              "cutout",
+              item.id,
+              item.width,
+              item.height,
+              cutoutTex,
+              item.src,
+              item.shadow ?? true
+            );
+            bounds = {
+              min: [-item.width * 0.5, -item.height * 0.5, -0.05],
+              max: [item.width * 0.5, item.height * 0.5, 0.05]
+            };
           } else {
             const loaded = await this.loadGltfAsset(item.src);
             if (loaded) {
@@ -700,7 +752,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         }
       }
 
-      // Preload embedded @font-face assets referenced by <h6-graphic font-src="...">
+      // Preload embedded @font-face and image cutout assets referenced by <h6-graphic>
       for (const gfx of sceneIr.graphics ?? []) {
         if (gfx.fontSrc && !gfx.fontSrc.startsWith("data:") && !this.loadedFontDataUris[gfx.fontSrc] && this.assetResolver) {
           try {
@@ -714,6 +766,18 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
             this.loadedFontDataUris[gfx.fontSrc] = `data:${mime};base64,${uint8ToBase64(loadedFont.bytes)}`;
           } catch {
             // Optional font fallback
+          }
+        }
+        if (this.assetResolver && gfx.imageAssets) {
+          for (const imgUri of gfx.imageAssets) {
+            if (!imgUri || imgUri.startsWith("data:") || this.loadedImageDataUris[imgUri]) continue;
+            try {
+              const loadedImg = await this.assetResolver.resolve(imgUri);
+              const mime = detectImageMime(loadedImg.entry?.path ?? loadedImg.uri);
+              this.loadedImageDataUris[imgUri] = `data:${mime};base64,${uint8ToBase64(loadedImg.bytes)}`;
+            } catch {
+              // Optional image fallback
+            }
           }
         }
       }
@@ -735,7 +799,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.applySceneAtmosphere(theme);
     for (const objMap of this.sceneObjects.values()) {
       for (const inst of objMap.values()) {
-        if (inst.kind !== "matte") {
+        if (inst.kind !== "matte" && inst.kind !== "cutout") {
           applyThemeToObject(inst.root, theme, inst.costume, inst.materialPreset);
         }
       }
@@ -857,8 +921,15 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       if (inst.kind === "matte") {
         const parallax = evalObj.matteParallax ?? 0.3;
         inst.root.position.set(
-          pose.position[0] * (1 - parallax),
+          evalObj.transform.position[0] + pose.position[0] * (1 - parallax),
           evalObj.transform.position[1] + pose.position[1] * (1 - parallax) * 0.25,
+          evalObj.transform.position[2]
+        );
+      } else if (inst.kind === "cutout") {
+        const parallax = evalObj.cutoutParallax ?? 0;
+        inst.root.position.set(
+          evalObj.transform.position[0] + (parallax !== 0 ? pose.position[0] * (1 - parallax) : 0),
+          evalObj.transform.position[1] + (parallax !== 0 ? pose.position[1] * (1 - parallax) * 0.25 : 0),
           evalObj.transform.position[2]
         );
       } else {
@@ -880,9 +951,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       );
 
       // Always apply & reset opacity/roughness/metalness/shader-time so backward seeking never leaks state
-      if (inst.kind !== "matte") {
-        applyPerFrameMaterialState(inst.root, evalObj.opacity, evalObj.roughness, evalObj.metalness, state.timeSeconds);
-      }
+      applyPerFrameMaterialState(inst.root, evalObj.opacity, evalObj.roughness, evalObj.metalness, state.timeSeconds);
 
       // Skeletal animation evaluation honoring exact loop mode (once/repeat/pingpong) and additive blending
       if (inst.mixer) {
@@ -1296,10 +1365,11 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       // Pass C: Foreground confetti, letterbox, kinetic titles, subtitles, guides, transitions
       drawOverlaysToCanvas2D(this.compositeCtx, { ...sharedOverlayOpts, layerPass: "post-video" });
 
-      // Pass D: Sandboxed HTML/CSS/SVG <h6-graphic> layers (with deterministic @keyframes & embedded @font-face)
+      // Pass D: Sandboxed HTML/CSS/SVG <h6-graphic> layers (with deterministic @keyframes, @font-face & image inlining)
       if (state.activeGraphics.length > 0) {
         await drawGraphicsToCanvas2D(this.compositeCtx, state.activeGraphics, this.width, this.height, {
-          fontDataUris: this.loadedFontDataUris
+          fontDataUris: this.loadedFontDataUris,
+          imageDataUris: this.loadedImageDataUris
         });
       }
 

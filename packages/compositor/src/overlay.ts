@@ -527,9 +527,122 @@ function drawRingBurstVfx(
 }
 
 /**
+ * Deterministic stop-motion cardstock / craft-paper fiber & crease texture overlay stepped at
+ * `posterize-fps` (default 8 fps) so collage explainers feel tactile and hand-animated.
+ */
+function drawPaperTextureVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  seed: number
+): void {
+  const intensity = Math.max(0.05, Math.min(2.0, effect.intensity));
+  const posterizeFps =
+    typeof effect.params.posterizeFps === "number" && effect.params.posterizeFps > 0
+      ? effect.params.posterizeFps
+      : 8;
+  const stepBucket = Math.floor((Math.max(0, localFrame) * posterizeFps) / Math.max(1, fps));
+  const rand = mulberry32(seed + stepBucket * 7919 + 31337);
+  const tint = typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "#f4ebd0";
+
+  ctx.save();
+  // Warm/cool subtle paper wash
+  ctx.globalCompositeOperation = "soft-light";
+  ctx.fillStyle = tint;
+  ctx.globalAlpha = Math.min(0.32, 0.14 * intensity);
+  ctx.fillRect(0, 0, width, height);
+
+  // Organic paper fibers & subtle halftone flecks stepped at stop-motion cadence
+  ctx.globalCompositeOperation = "multiply";
+  const fiberCount = Math.round(140 * Math.min(1.5, intensity));
+  for (let i = 0; i < fiberCount; i++) {
+    const x = rand() * width;
+    const y = rand() * height;
+    const len = (6 + rand() * 24) * (width / 1280);
+    const ang = rand() * Math.PI * 2;
+    ctx.strokeStyle = i % 3 === 0 ? "rgba(62, 48, 34, 0.16)" : "rgba(110, 92, 72, 0.11)";
+    ctx.lineWidth = Math.max(0.6, (0.7 + rand() * 1.1) * (width / 1280));
+    ctx.globalAlpha = Math.min(0.55, (0.18 + rand() * 0.25) * intensity);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+    ctx.stroke();
+  }
+
+  // Subtle folded paper crease highlights
+  ctx.globalCompositeOperation = "overlay";
+  const creaseCount = Math.max(2, Math.round(4 * Math.min(1.5, intensity)));
+  for (let c = 0; c < creaseCount; c++) {
+    const x0 = rand() * width;
+    const y0 = rand() * height;
+    const ang = (rand() - 0.5) * Math.PI;
+    const span = Math.max(width, height) * (0.25 + rand() * 0.45);
+    ctx.strokeStyle = c % 2 === 0 ? "rgba(255, 255, 255, 0.14)" : "rgba(40, 32, 24, 0.12)";
+    ctx.lineWidth = Math.max(1, 1.5 * (width / 1280));
+    ctx.globalAlpha = Math.min(0.4, 0.2 * intensity);
+    ctx.beginPath();
+    ctx.moveTo(x0 - Math.cos(ang) * span * 0.5, y0 - Math.sin(ang) * span * 0.5);
+    ctx.lineTo(x0 + Math.cos(ang) * span * 0.5, y0 + Math.sin(ang) * span * 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Deterministic stop-motion "paper boil" overlay stepped at `posterize-fps` (default 8 fps):
+ * adds stepped organic ink speckles and hand-cut frame edge wobble for authentic collage energy.
+ */
+function drawPaperBoilVfx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  effect: EffectIR,
+  localFrame: number,
+  fps: number,
+  seed: number
+): void {
+  const intensity = Math.max(0.05, Math.min(2.0, effect.intensity));
+  const posterizeFps =
+    typeof effect.params.posterizeFps === "number" && effect.params.posterizeFps > 0
+      ? effect.params.posterizeFps
+      : 8;
+  const stepBucket = Math.floor((Math.max(0, localFrame) * posterizeFps) / Math.max(1, fps));
+  const rand = mulberry32(seed + stepBucket * 104729 + 551);
+  const scale = width / 1280;
+
+  ctx.save();
+  // Stepped print-registration ink dust & paper flecks
+  const speckCount = Math.round(90 * Math.min(1.6, intensity));
+  for (let i = 0; i < speckCount; i++) {
+    const x = rand() * width;
+    const y = rand() * height;
+    const r = (0.7 + rand() * 1.9) * scale;
+    ctx.fillStyle = i % 4 === 0 ? "rgba(255, 252, 240, 0.24)" : "rgba(24, 20, 16, 0.2)";
+    ctx.globalAlpha = Math.min(0.65, (0.22 + rand() * 0.32) * intensity);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Hand-cut stepped framing border jitter (subtle rough cutout edge around viewport)
+  const inset = Math.max(2, Math.round(4 * scale * Math.min(1.5, intensity)));
+  const jx = (rand() - 0.5) * 3 * scale * intensity;
+  const jy = (rand() - 0.5) * 3 * scale * intensity;
+  ctx.strokeStyle = typeof effect.params.color === "string" && effect.params.color ? effect.params.color : "rgba(245, 240, 226, 0.22)";
+  ctx.lineWidth = Math.max(1, 2 * scale);
+  ctx.globalAlpha = Math.min(0.45, 0.24 * intensity);
+  ctx.strokeRect(inset + jx, inset + jy, width - inset * 2, height - inset * 2);
+  ctx.restore();
+}
+
+/**
  * Draws post-tonemap 2D VFX, motion graphics, and overlays (fireworks, confetti, lens flares,
- * shockwave ring-bursts, color grading, bloom glow, deterministic film grain, vignette,
- * cinema letterbox, kinetic titles, composition guides, transitions, and sanitized subtitles).
+ * shockwave ring-bursts, paper-texture, paper-boil, color grading, bloom glow, deterministic
+ * film grain, vignette, cinema letterbox, kinetic titles, composition guides, transitions,
+ * and sanitized subtitles).
  */
 export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: OverlayDrawOptions): void {
   const { width, height, theme } = opts;
@@ -553,10 +666,14 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
     if (layerPass === "pre-video") return;
   }
 
-  // 1b. Foreground particle VFX (in front of midground character <h6-video>)
+  // 1b. Foreground particle & collage texture VFX (in front of midground character <h6-video>)
   for (const eff of activeEffects) {
     if (eff.type === "confetti") {
       drawConfettiVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (eff.type === "paper-texture") {
+      drawPaperTextureVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+    } else if (eff.type === "paper-boil") {
+      drawPaperBoilVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
     }
   }
 

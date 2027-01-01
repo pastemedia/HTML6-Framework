@@ -88,6 +88,10 @@ export function translateSceneIRToBlenderPython(
           unsupportedFeatures.add("2.5D parallax <h6-matte> requires compositor backdrop plane");
           continue;
         }
+        if (item.kind === "cutout") {
+          unsupportedFeatures.add("2.5D collage <h6-cutout> requires compositor image plane");
+          continue;
+        }
         const key = item.src.replace(/^asset:/, "");
         const lockEntry = options.lockfile.assets[key];
         if (!lockEntry) continue;

@@ -22,7 +22,7 @@ import {
   type VideoLayerIR,
   type WeatherType
 } from "@omega/html6-ir";
-import { computeBlendWeight, easeValue, lerp, lerpVec3 } from "./interpolation.js";
+import { computeBlendWeight, computePaperBoilOffset, easeValue, lerp, lerpVec3, quantizeFrame } from "./interpolation.js";
 import { bakeMultiBodyPhysics, sampleBakedPhysics, type BakedPhysicsTrack, type RigidBodyConfig } from "./physics.js";
 
 export interface ActiveActionState {
@@ -38,7 +38,7 @@ export interface ActiveActionState {
 
 export interface EvaluatedObjectState {
   id: string;
-  kind: "world" | "prop" | "actor" | "matte";
+  kind: "world" | "prop" | "actor" | "matte" | "cutout";
   src: string;
   transform: TransformIR;
   opacity: number;
@@ -50,6 +50,11 @@ export interface EvaluatedObjectState {
   matteParallax?: number;
   matteWidth?: number;
   matteHeight?: number;
+  cutoutWidth?: number;
+  cutoutHeight?: number;
+  cutoutParallax?: number;
+  cutoutShadow?: boolean;
+  posterizeFps?: number;
   emotion: string;
   lookAtTarget?: string;
   actions: ActiveActionState[];
@@ -284,13 +289,24 @@ export function evaluateSceneAtLocalFrame(
     for (const item of layer.items) {
       const baseTransform: TransformIR =
         item.kind === "matte"
-          ? { position: [0, 0, -item.depth], rotation: [0, 0, 0], scale: [1, 1, 1], visible: true }
+          ? item.transform
+            ? {
+                position: [...item.transform.position],
+                rotation: [...item.transform.rotation],
+                scale: [...item.transform.scale],
+                visible: item.transform.visible
+              }
+            : { position: [0, 0, -item.depth], rotation: [0, 0, 0], scale: [1, 1, 1], visible: true }
           : {
               position: [...item.transform.position],
               rotation: [...item.transform.rotation],
               scale: [...item.transform.scale],
               visible: item.transform.visible
             };
+
+      const itemPosterizeFps =
+        item.kind === "cutout" ? (item.posterizeFps ?? scene.posterizeFps) : undefined;
+      const evalFrame = quantizeFrame(sceneLocalFrame, fps, itemPosterizeFps);
 
       let currentPos = baseTransform.position;
       let currentRot = baseTransform.rotation;
@@ -314,7 +330,7 @@ export function evaluateSceneAtLocalFrame(
       if (item.kind === "prop" && item.physics?.mode === "dynamic") {
         const track = getBakedPhysicsForProp(ir, scene, item.id);
         if (track) {
-          currentPos = sampleBakedPhysics(track, sceneLocalFrame).position;
+          currentPos = sampleBakedPhysics(track, evalFrame).position;
         }
       }
 
@@ -324,21 +340,21 @@ export function evaluateSceneAtLocalFrame(
 
       const activeActions: ActiveActionState[] = [];
       for (const act of targetActions) {
-        if (sceneLocalFrame >= act.endFrame) {
+        if (evalFrame >= act.endFrame) {
           if (act.moveTo) currentPos = act.moveTo;
           if (act.rotateTo) currentRot = act.rotateTo;
           continue;
         }
-        if (isFrameInRange(sceneLocalFrame, act.startFrame, act.endFrame)) {
+        if (isFrameInRange(evalFrame, act.startFrame, act.endFrame)) {
           const span = Math.max(1, act.endFrame - act.startFrame);
-          const normT = (sceneLocalFrame - act.startFrame) / span;
+          const normT = (evalFrame - act.startFrame) / span;
           const eased = easeValue(normT, act.interpolation);
           if (act.moveTo) currentPos = lerpVec3(currentPos, act.moveTo, eased);
           if (act.rotateTo) currentRot = lerpVec3(currentRot, act.rotateTo, eased);
           if (act.emotion) emotion = act.emotion;
           if (act.lookAtTarget) lookAtTarget = act.lookAtTarget;
           const weight = computeBlendWeight(
-            sceneLocalFrame,
+            evalFrame,
             act.startFrame,
             act.endFrame,
             act.blendInFrames,
@@ -347,7 +363,7 @@ export function evaluateSceneAtLocalFrame(
           activeActions.push({
             actionId: act.id,
             clip: act.clip,
-            clipTimeSeconds: frameToSeconds(sceneLocalFrame - act.startFrame, fps) * act.speed,
+            clipTimeSeconds: frameToSeconds(evalFrame - act.startFrame, fps) * act.speed,
             loop: act.loop,
             weight,
             additive: act.additive,
@@ -358,14 +374,28 @@ export function evaluateSceneAtLocalFrame(
       }
 
       if (keyframes.length > 0) {
-        const kfPos = sampleKeyframeTrack(keyframes, item.id, "position", sceneLocalFrame);
+        const kfPos = sampleKeyframeTrack(keyframes, item.id, "position", evalFrame);
         if (Array.isArray(kfPos)) currentPos = kfPos as Vec3;
-        const kfRot = sampleKeyframeTrack(keyframes, item.id, "rotation", sceneLocalFrame);
+        const kfRot = sampleKeyframeTrack(keyframes, item.id, "rotation", evalFrame);
         if (Array.isArray(kfRot)) currentRot = kfRot as Vec3;
-        const kfScale = sampleKeyframeTrack(keyframes, item.id, "scale", sceneLocalFrame);
+        const kfScale = sampleKeyframeTrack(keyframes, item.id, "scale", evalFrame);
         if (Array.isArray(kfScale)) currentScale = kfScale as Vec3;
-        const kfOp = sampleKeyframeTrack(keyframes, item.id, "opacity", sceneLocalFrame);
+        const kfOp = sampleKeyframeTrack(keyframes, item.id, "opacity", evalFrame);
         if (typeof kfOp === "number") opacity = Math.max(0, Math.min(1, kfOp));
+      }
+
+      // Deterministic paper-boil micro-jitter for 2.5D collage cutouts
+      if (item.kind === "cutout" && item.boil && item.boil > 0) {
+        const filmFps = fps.num / Math.max(1, fps.den);
+        const boilCadence = itemPosterizeFps ?? Math.min(8, filmFps);
+        const stepBucket = Math.floor((sceneLocalFrame * boilCadence) / Math.max(1, filmFps));
+        let idHash = 0;
+        for (let i = 0; i < item.id.length; i++) {
+          idHash = ((idHash << 5) - idHash + item.id.charCodeAt(i)) | 0;
+        }
+        const jitter = computePaperBoilOffset(stepBucket, ir.film.seed ^ idHash, item.boil);
+        currentPos = [currentPos[0] + jitter.dx, currentPos[1] + jitter.dy, currentPos[2]];
+        currentRot = [currentRot[0], currentRot[1], currentRot[2] + jitter.drz];
       }
 
       activeActions.sort((a, b) => a.priority - b.priority);
@@ -391,6 +421,15 @@ export function evaluateSceneAtLocalFrame(
               matteParallax: item.parallax ?? 0.3,
               matteWidth: item.width ?? 36,
               matteHeight: item.height ?? 20
+            }
+          : {}),
+        ...(item.kind === "cutout"
+          ? {
+              cutoutWidth: item.width,
+              cutoutHeight: item.height,
+              cutoutParallax: item.parallax ?? 0,
+              cutoutShadow: item.shadow ?? true,
+              ...(itemPosterizeFps !== undefined ? { posterizeFps: itemPosterizeFps } : {})
             }
           : {}),
         emotion,
@@ -457,7 +496,9 @@ export function evaluateSceneAtLocalFrame(
     .filter((g) => isFrameInRange(sceneLocalFrame, g.startFrame, g.endFrame))
     .map((g) => {
       const span = Math.max(1, g.endFrame - g.startFrame);
-      const local = sceneLocalFrame - g.startFrame;
+      const rawLocal = sceneLocalFrame - g.startFrame;
+      const gPosterize = g.posterizeFps ?? scene.posterizeFps;
+      const local = quantizeFrame(rawLocal, fps, gPosterize);
       return {
         graphic: g,
         progress: span <= 1 ? 0 : local / (span - 1),

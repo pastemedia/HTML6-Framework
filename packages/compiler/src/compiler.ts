@@ -14,6 +14,7 @@ import {
   type CameraIR,
   type CameraMotion,
   type ColorGradePreset,
+  type CutoutNodeIR,
   type Diagnostic,
   type DialogueIR,
   type EffectIR,
@@ -58,7 +59,7 @@ import { defaultThemeRegistry, type ThemeRegistry } from "@omega/html6-themes";
 import { parseCssRules, parseInlineStyle } from "./css-parser.js";
 import { parseDomElement, parseHtml6Document, type ParsedDocument, type ParsedElementNode } from "./parser.js";
 import { desugarShorthandHtml6 } from "./shorthand.js";
-import { expandHtml6Templates, sanitizeGraphicMarkup } from "./templates.js";
+import { expandHtml6Templates, extractGraphicImageUris, sanitizeGraphicMarkup } from "./templates.js";
 
 export interface CompileOptions {
   file?: string;
@@ -508,6 +509,13 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         recordAsset(fontSrc, "font", graphicId, node.location);
       }
       const safeHtml = sanitizeGraphicMarkup(node.innerHtml ?? node.text ?? "", offline);
+      const imageAssets = extractGraphicImageUris(safeHtml);
+      for (const imgUri of imageAssets) {
+        recordAsset(imgUri, "texture", graphicId, node.location);
+      }
+      const rawPosterize = node.attrs["posterize-fps"] !== undefined ? Number(node.attrs["posterize-fps"]) : undefined;
+      const posterizeFps =
+        rawPosterize !== undefined && Number.isFinite(rawPosterize) && rawPosterize > 0 ? rawPosterize : undefined;
       graphics.push({
         id: graphicId,
         startFrame: gStart,
@@ -516,6 +524,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         html: safeHtml,
         ...(fontFamily ? { fontFamily } : {}),
         ...(fontSrc ? { fontSrc } : {}),
+        ...(imageAssets.length > 0 ? { imageAssets } : {}),
+        ...(posterizeFps !== undefined ? { posterizeFps } : {}),
         props,
         styles: cascadeStyles,
         location: node.location
@@ -634,18 +644,59 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       } else if (node.tag === "h6-matte") {
         const src = node.attrs.src ?? "";
         recordAsset(src, "matte", itemId, node.location);
+        const depth = Number(node.attrs.depth ?? 25);
+        const hasExplicitTransform =
+          node.attrs.position !== undefined ||
+          node.attrs.rotation !== undefined ||
+          node.attrs.scale !== undefined ||
+          node.attrs.visible !== undefined;
+        let matteTransform: TransformIR | undefined;
+        if (hasExplicitTransform) {
+          const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
+          matteTransform = {
+            ...transform,
+            position: node.attrs.position !== undefined ? transform.position : [0, 0, -depth]
+          };
+        }
         const matteItem: MatteNodeIR = {
           kind: "matte",
           id: itemId,
           src,
-          depth: Number(node.attrs.depth ?? 25),
+          depth,
           parallax: Number(node.attrs.parallax ?? 0.3),
           width: Number(node.attrs.width ?? 36),
           height: Number(node.attrs.height ?? 20),
+          ...(matteTransform ? { transform: matteTransform } : {}),
           styles: cascade.styles,
           location: node.location
         };
         targetLayer.items.push(matteItem);
+        stageIds.add(itemId);
+      } else if (node.tag === "h6-cutout") {
+        const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
+        const src = node.attrs.src ?? "";
+        recordAsset(src, "texture", itemId, node.location);
+        const rawPosterize = node.attrs["posterize-fps"] !== undefined ? Number(node.attrs["posterize-fps"]) : undefined;
+        const posterizeFps =
+          rawPosterize !== undefined && Number.isFinite(rawPosterize) && rawPosterize > 0 ? rawPosterize : undefined;
+        const rawBoil = node.attrs.boil !== undefined ? Number(node.attrs.boil) : 0;
+        const boil = Number.isFinite(rawBoil) ? Math.max(0, Math.min(1, rawBoil)) : 0;
+        const parallax = Number(node.attrs.parallax ?? 0);
+        const cutoutItem: CutoutNodeIR = {
+          kind: "cutout",
+          id: itemId,
+          src,
+          transform,
+          width: Math.max(0.05, Number(node.attrs.width ?? 3)),
+          height: Math.max(0.05, Number(node.attrs.height ?? 3)),
+          ...(Number.isFinite(parallax) && parallax !== 0 ? { parallax } : {}),
+          ...(posterizeFps !== undefined ? { posterizeFps } : {}),
+          ...(boil > 0 ? { boil } : {}),
+          shadow: parseBool(node.attrs.shadow, true),
+          styles: cascade.styles,
+          location: node.location
+        };
+        targetLayer.items.push(cutoutItem);
         stageIds.add(itemId);
       } else if (node.tag === "h6-actor") {
         const transform = extractTransform(node.attrs, cascade.styles, diagnostics, node.location);
@@ -685,6 +736,10 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         if (node.attrs.color) params.color = node.attrs.color.trim();
         if (node.attrs.lang) params.lang = node.attrs.lang.trim();
         if (node.attrs.position) params.position = node.attrs.position.trim();
+        if (node.attrs["posterize-fps"] !== undefined) {
+          const pFps = Number(node.attrs["posterize-fps"]);
+          if (Number.isFinite(pFps) && pFps > 0) params.posterizeFps = pFps;
+        }
         effects.push({
           id: itemId,
           type: node.attrs.type ?? "vignette",
@@ -767,7 +822,13 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         layers.push(layer);
         continue;
       }
-      if (sc.tag === "h6-world" || sc.tag === "h6-prop" || sc.tag === "h6-actor" || sc.tag === "h6-matte") {
+      if (
+        sc.tag === "h6-world" ||
+        sc.tag === "h6-prop" ||
+        sc.tag === "h6-actor" ||
+        sc.tag === "h6-matte" ||
+        sc.tag === "h6-cutout"
+      ) {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
@@ -1112,6 +1173,10 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           if (entry.attrs.color) params.color = entry.attrs.color.trim();
           if (entry.attrs.lang) params.lang = entry.attrs.lang.trim();
           if (entry.attrs.position) params.position = entry.attrs.position.trim();
+          if (entry.attrs["posterize-fps"] !== undefined) {
+            const pFps = Number(entry.attrs["posterize-fps"]);
+            if (Number.isFinite(pFps) && pFps > 0) params.posterizeFps = pFps;
+          }
           effects.push({
             id: entryId,
             type: entry.attrs.type ?? "vignette",
@@ -1132,6 +1197,11 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
 
     const weather = (child.attrs.weather ?? sceneCascade.styles["--h6-weather"] ?? filmCascade.styles["--h6-weather"]) as WeatherType | undefined;
     const colorGrade = (child.attrs.grade ?? sceneCascade.styles["--h6-color-grade"] ?? filmCascade.styles["--h6-color-grade"]) as ColorGradePreset | undefined;
+    const rawScenePosterize = child.attrs["posterize-fps"] !== undefined ? Number(child.attrs["posterize-fps"]) : undefined;
+    const scenePosterizeFps =
+      rawScenePosterize !== undefined && Number.isFinite(rawScenePosterize) && rawScenePosterize > 0
+        ? rawScenePosterize
+        : undefined;
 
     scenes.push({
       id: sceneId,
@@ -1155,6 +1225,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       subtitles,
       ...(weather && weather !== "clear" ? { weather } : {}),
       ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),
+      ...(scenePosterizeFps !== undefined ? { posterizeFps: scenePosterizeFps } : {}),
       styles: sceneCascade.styles,
       location: child.location
     });

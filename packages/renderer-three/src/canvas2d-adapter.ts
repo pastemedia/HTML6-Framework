@@ -26,6 +26,9 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
   private canvas: HTMLCanvasElement | undefined;
   private ctx: CanvasRenderingContext2D | undefined;
   private theme: ThemePack | undefined;
+  private assetResolver: RendererInitOptions["assetResolver"];
+  private readonly loadedFontDataUris: Record<string, string> = {};
+  private readonly loadedImageDataUris: Record<string, string> = {};
   private width = 1280;
   private height = 720;
   private currentFrame = 0;
@@ -50,6 +53,7 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
     this.width = options.width;
     this.height = options.height;
     this.theme = options.theme;
+    this.assetResolver = options.assetResolver;
     this.transparent = Boolean(options.transparent);
     const target = options.canvas ?? document.createElement("canvas");
     target.width = options.width;
@@ -60,8 +64,48 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
     this.ctx = ctx;
   }
 
-  async loadScene(_ir: SceneIR): Promise<void> {
-    // Pure vector/software projection needs no GPU uploads
+  async loadScene(ir: SceneIR): Promise<void> {
+    if (!this.assetResolver) return;
+    const toBase64 = (bytes: Uint8Array): string => {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    };
+    const imgMime = (p: string): string => {
+      const l = p.toLowerCase();
+      if (l.endsWith(".jpg") || l.endsWith(".jpeg")) return "image/jpeg";
+      if (l.endsWith(".webp")) return "image/webp";
+      if (l.endsWith(".svg")) return "image/svg+xml";
+      if (l.endsWith(".gif")) return "image/gif";
+      if (l.endsWith(".avif")) return "image/avif";
+      return "image/png";
+    };
+    for (const sceneIr of ir.scenes) {
+      for (const gfx of sceneIr.graphics ?? []) {
+        if (gfx.fontSrc && !gfx.fontSrc.startsWith("data:") && !this.loadedFontDataUris[gfx.fontSrc]) {
+          try {
+            const loaded = await this.assetResolver.resolve(gfx.fontSrc);
+            const extPath = (loaded.entry?.path ?? loaded.uri).toLowerCase();
+            const mime = extPath.endsWith(".ttf") ? "font/ttf" : extPath.endsWith(".otf") ? "font/otf" : "font/woff2";
+            this.loadedFontDataUris[gfx.fontSrc] = `data:${mime};base64,${toBase64(loaded.bytes)}`;
+          } catch {
+            // Optional fallback
+          }
+        }
+        for (const imgUri of gfx.imageAssets ?? []) {
+          if (!imgUri || imgUri.startsWith("data:") || this.loadedImageDataUris[imgUri]) continue;
+          try {
+            const loaded = await this.assetResolver.resolve(imgUri);
+            const extPath = loaded.entry?.path ?? loaded.uri;
+            this.loadedImageDataUris[imgUri] = `data:${imgMime(extPath)};base64,${toBase64(loaded.bytes)}`;
+          } catch {
+            // Optional fallback
+          }
+        }
+      }
+    }
   }
 
   setTheme(theme: ThemePack): void {
@@ -276,7 +320,10 @@ export class Canvas2DSoftwareAdapter implements RendererAdapter {
         letterbox: state.activeSubtitles.some((s) => s.position === "cinema")
       });
       if (state.activeGraphics.length > 0) {
-        await drawGraphicsToCanvas2D(ctx, state.activeGraphics, this.width, this.height);
+        await drawGraphicsToCanvas2D(ctx, state.activeGraphics, this.width, this.height, {
+          fontDataUris: this.loadedFontDataUris,
+          imageDataUris: this.loadedImageDataUris
+        });
       }
     }
   }

@@ -154,7 +154,12 @@ function mimeForPath(filePath: string): string {
     case ".gltf": return "model/gltf+json";
     case ".wav": return "audio/wav";
     case ".png": return "image/png";
+    case ".jpg":
+    case ".jpeg": return "image/jpeg";
     case ".webp": return "image/webp";
+    case ".svg": return "image/svg+xml";
+    case ".gif": return "image/gif";
+    case ".avif": return "image/avif";
     case ".webm": return "video/webm";
     case ".mp4": return "video/mp4";
     case ".mov": return "video/quicktime";

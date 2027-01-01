@@ -10,6 +10,8 @@ export interface ActiveGraphicRenderItem {
 export interface GraphicRenderOptions {
   /** Map from asset URI (e.g. "asset:display-font@1") to base64 data URI ("data:font/woff2;base64,..."). */
   fontDataUris?: Record<string, string>;
+  /** Map from local or `asset:` image URI to base64 data URI ("data:image/png;base64,...") for SVG foreignObject inlining. */
+  imageDataUris?: Record<string, string>;
 }
 
 function easeOutCubic(x: number): number {
@@ -78,6 +80,40 @@ function extractInlineStyles(html: string): { css: string; markup: string } {
 }
 
 /**
+ * Rewrites local and `asset:` image URIs inside `<h6-graphic>` HTML (`<img src>`, `<image href>`)
+ * and CSS (`url(...)`) to resolved base64 `data:image/...` URIs so Chromium renders them inside
+ * sandboxed `data:image/svg+xml` `<foreignObject>` documents without network or file-origin blocks.
+ */
+export function inlineGraphicImageUris(
+  html: string,
+  css: string,
+  imageDataUris?: Record<string, string>
+): { html: string; css: string } {
+  if (!imageDataUris || Object.keys(imageDataUris).length === 0) {
+    return { html, css };
+  }
+  const replaceCssUrls = (input: string): string =>
+    input.replace(/url\(\s*(?:"([^"]+)"|'([^']+)'|([^)'"\s]+))\s*\)/gi, (full, d?: string, s?: string, b?: string) => {
+      const uri = (d ?? s ?? b ?? "").trim();
+      const resolved = imageDataUris[uri];
+      return resolved ? `url("${resolved}")` : full;
+    });
+
+  const nextHtml = replaceCssUrls(
+    html.replace(
+      /(<(?:img|image)\b[^>]*?\b(?:src|href|xlink:href)\s*=\s*)(?:"([^"]+)"|'([^']+)')/gi,
+      (full, prefix: string, d?: string, s?: string) => {
+        const uri = (d ?? s ?? "").trim();
+        const resolved = imageDataUris[uri];
+        return resolved ? `${prefix}"${resolved}"` : full;
+      }
+    )
+  );
+  const nextCss = replaceCssUrls(css);
+  return { html: nextHtml, css: nextCss };
+}
+
+/**
  * Rewrites CSS animation declarations so every CSS `@keyframes` animation inside `<h6-graphic>`
  * evaluates deterministically at the exact frame timestamp (`elapsedSeconds`) with zero JS
  * using Chromium's paused negative-delay specification (`animation-play-state: paused !important;
@@ -113,8 +149,8 @@ function buildEmbeddedFontFaceCss(graphic: GraphicIR, fontDataUris?: Record<stri
  * Builds a deterministic, sandboxed SVG + XHTML `<foreignObject>` document for an `<h6-graphic>`
  * motion-graphics layer (HyperFrames-inspired HTML/CSS/SVG motion graphics with zero untrusted JS).
  * Supports CSS `@keyframes` deterministically frame-locked to `elapsedSeconds`, embedded base64
- * `@font-face` data URIs, CSS custom properties (`--h6-t`, `--h6-ease`, `--h6-in`, `--h6-out`,
- * `--h6-time`), and `{{count}}` / `{{progress}}` / `{{percent}}` runtime interpolation tokens.
+ * `@font-face` and image data URIs, CSS custom properties (`--h6-t`, `--h6-ease`, `--h6-in`,
+ * `--h6-out`, `--h6-time`), and `{{count}}` / `{{progress}}` / `{{percent}}` runtime interpolation tokens.
  */
 export function buildGraphicSvgDataUrl(
   item: ActiveGraphicRenderItem,
@@ -149,7 +185,12 @@ export function buildGraphicSvgDataUrl(
   const barPct = (inT * 100).toFixed(1);
 
   const extracted = extractInlineStyles(graphic.html);
-  const combinedRawCss = [graphic.css ?? "", extracted.css].filter(Boolean).join("\n");
+  const inlined = inlineGraphicImageUris(
+    extracted.markup,
+    [graphic.css ?? "", extracted.css].filter(Boolean).join("\n"),
+    options.imageDataUris
+  );
+  const combinedRawCss = inlined.css;
   const fontFaceCss = buildEmbeddedFontFaceCss(graphic, options.fontDataUris);
   const hasKeyframeOrFontCss = Boolean(combinedRawCss || fontFaceCss);
   const finalStyleBlock = hasKeyframeOrFontCss
@@ -261,7 +302,7 @@ export function buildGraphicSvgDataUrl(
       </div>`;
   } else {
     // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes & runtime interpolation
-    const interpolated = extracted.markup
+    const interpolated = inlined.html
       .replace(/\{\{\s*count\s*\}\}/g, String(animatedCount))
       .replace(/\{\{\s*progress\s*\}\}/g, progress.toFixed(4))
       .replace(/\{\{\s*percent\s*\}\}/g, `${Math.round(progress * 100)}%`)

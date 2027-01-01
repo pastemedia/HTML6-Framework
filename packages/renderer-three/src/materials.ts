@@ -561,9 +561,10 @@ export function applyPerFrameMaterialState(
         if (m.uniforms.uOpacity) m.uniforms.uOpacity.value = opacity;
         continue;
       }
-      const baseOpacity = (m.userData.__h6BaseOpacity as number | undefined) ?? 1;
+      const baseOpacity = typeof m.userData.__h6BaseOpacity === "number" ? m.userData.__h6BaseOpacity : 1;
+      const preserveAlpha = m.userData.__h6PreserveAlpha === true;
       const effectiveOpacity = baseOpacity * opacity;
-      const isTransparent = effectiveOpacity < 0.999 || m.userData.__h6StudioPreset === "glass";
+      const isTransparent = preserveAlpha || effectiveOpacity < 0.999 || m.userData.__h6StudioPreset === "glass";
       if (m.opacity !== effectiveOpacity || m.transparent !== isTransparent) {
         m.opacity = effectiveOpacity;
         m.transparent = isTransparent;

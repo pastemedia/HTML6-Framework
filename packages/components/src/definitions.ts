@@ -84,6 +84,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "h6-prop",
       "h6-matte",
       "h6-backdrop",
+      "h6-cutout",
       "h6-actor"
     ],
     attributes: {
@@ -91,7 +92,8 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       id: { type: "id", required: true, description: "Unique scene ID." },
       duration: { type: "duration", required: true, description: "Scene duration (e.g. 12s, 288f, 5000ms)." },
       weather: { type: "enum", values: ["clear", "rain", "snow", "dust"], description: "Deterministic scene weather particle effect." },
-      grade: { type: "enum", values: ["none", "warm", "cool", "sepia", "noir", "vibrant"], description: "Post color-grading look preset." }
+      grade: { type: "enum", values: ["none", "warm", "cool", "sepia", "noir", "vibrant"], description: "Post color-grading look preset." },
+      "posterize-fps": { type: "number", description: "Optional stop-motion quantization frame rate for collage/cutout layers (e.g. 8 or 12)." }
     }
   },
   {
@@ -99,7 +101,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "structure",
     description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-backdrop", "h6-actor", "h6-effect", "h6-graphic", "h6-video", "h6-subtitle", "h6-include"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-backdrop", "h6-cutout", "h6-actor", "h6-effect", "h6-graphic", "h6-video", "h6-subtitle", "h6-include"],
     attributes: {
       ...COMMON_ATTRS,
       kind: {
@@ -135,16 +137,35 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-matte",
     category: "stage",
-    description: "2.5D layered matte background painting or image plane with configurable depth and parallax.",
+    description: "2.5D layered matte background painting or image plane with configurable depth, parallax, and transform.",
     allowedParents: ["h6-layer", "h6-scene"],
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
+      ...TRANSFORM_ATTRS,
       src: { type: "asset-uri", required: true, description: "Matte image asset URI or local relative path." },
       depth: { type: "number", default: 25, description: "Distance behind origin along -Z in metres." },
       parallax: { type: "number", default: 0.3, description: "Parallax scroll factor [0..1]." },
       width: { type: "number", default: 36, description: "Plane width in metres." },
       height: { type: "number", default: 20, description: "Plane height in metres." }
+    }
+  },
+  {
+    tag: "h6-cutout",
+    category: "stage",
+    description: "Centered 2.5D collage/paper-cutout image plane with keyframable transform, opacity, drop shadow, stop-motion posterize-fps, and deterministic paper-boil jitter.",
+    allowedParents: ["h6-layer", "h6-scene"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      ...TRANSFORM_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Transparent PNG/WebP/SVG cutout asset URI or relative path." },
+      width: { type: "number", default: 3, description: "Cutout plane width in metres." },
+      height: { type: "number", default: 3, description: "Cutout plane height in metres." },
+      parallax: { type: "number", default: 0, description: "Optional camera parallax factor [0..1] (0 stays locked in 3D space)." },
+      "posterize-fps": { type: "number", description: "Optional stop-motion step cadence in FPS (e.g. 8 or 12)." },
+      boil: { type: "number", default: 0, description: "Deterministic paper-cutout micro-jitter amplitude [0..1] stepped at posterize-fps." },
+      shadow: { type: "boolean", default: true, description: "Render a layered paper drop-shadow plane slightly behind the cutout." }
     }
   },
   {
@@ -402,15 +423,16 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
   {
     tag: "h6-effect",
     category: "post",
-    description: "Registered visual, VFX, or kinetic motion-graphics effect (bloom, vignette, film-grain, fireworks, confetti, lens-flare, title, letterbox).",
+    description: "Registered visual, VFX, or kinetic motion-graphics effect (bloom, vignette, film-grain, paper-texture, paper-boil, fireworks, confetti, lens-flare, title, letterbox).",
     allowedParents: ["h6-scene", "h6-layer", "h6-timeline"],
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
-      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, fireworks, confetti, lens-flare, title, letterbox)." },
+      type: { type: "string", required: true, description: "Effect type (e.g. bloom, vignette, film-grain, paper-texture, paper-boil, fireworks, confetti, lens-flare, title, letterbox)." },
       start: { type: "duration", default: "0s", description: "Effect start time." },
       end: { type: "duration", description: "Effect end time." },
       intensity: { type: "number", default: 0.5, description: "Normalized intensity [0..2]." },
+      "posterize-fps": { type: "number", description: "Optional stop-motion step cadence in FPS for collage effects (e.g. 8 or 12)." },
       text: { type: "string", description: "Optional kinetic motion-graphics headline text (for type=title)." },
       subtext: { type: "string", description: "Optional secondary tagline text (for type=title)." },
       color: { type: "string", description: "Optional primary accent hex color (e.g. #ffd166)." },
@@ -460,6 +482,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       position: { type: "enum", values: ["center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"], default: "center", description: "Placement inside the 80% title-safe area." },
       "font-family": { type: "string", description: "Optional custom font family name for @font-face or typography." },
       "font-src": { type: "asset-uri", description: "Optional local/locked font asset (woff2/ttf/otf) embedded as a base64 @font-face data URI." },
+      "posterize-fps": { type: "number", description: "Optional stop-motion step cadence in FPS for this graphic layer (e.g. 8 or 12)." },
       opacity: { type: "number", default: 1, description: "Master opacity [0..1]." }
     }
   },

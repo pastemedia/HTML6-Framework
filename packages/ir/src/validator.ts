@@ -71,6 +71,7 @@ const sceneIRSchema = {
           subtitles: { type: "array" },
           weather: { enum: ["clear", "rain", "snow", "dust"] },
           colorGrade: { enum: ["none", "warm", "cool", "sepia", "noir", "vibrant"] },
+          posterizeFps: { type: "number", exclusiveMinimum: 0 },
           styles: { type: "object" },
           location: { type: "object" }
         }
