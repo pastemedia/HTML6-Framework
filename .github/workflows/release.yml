@@ -1,0 +1,48 @@
+name: Signed Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  package-and-sign:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm lint:licenses
+      - run: pnpm check:bundles
+      - run: pnpm generate:sbom
+      - run: pnpm release:sign
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            packages/core/dist/html6.min.js
+            packages/core/dist/html6-core.min.js
+            packages/core/dist/html6.min.css
+            artifacts/sbom.json
+            artifacts/release/SHA256SUMS
+            artifacts/release/release-manifest.sig.json
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: html6-signed-release
+          path: |
+            packages/core/dist/html6*.min.*
+            artifacts/sbom.json
+            artifacts/release/*

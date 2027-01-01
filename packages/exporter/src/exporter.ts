@@ -46,6 +46,8 @@ export interface NodeExportOptions {
   tiled?: boolean;
   tileSize?: number;
   tileOverlap?: number;
+  /** Number of parallel headless browser worker processes for multi-core rendering (default 1). */
+  workers?: number;
   shorthand?: boolean;
   chromePath?: string;
   signal?: AbortSignal;
@@ -60,6 +62,7 @@ export interface NodeExportResult {
   resumedFromCheckpoint: number;
   audioMixed: boolean;
   tiled: boolean;
+  workers: number;
   probe?: MediaProbeResult;
   elapsedMs: number;
 }
@@ -345,21 +348,22 @@ window.__h6Dispose = () => {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   const chromePath = resolveChromeExecutable(opts.chromePath);
-  const browser = await chromium.launch({
-    executablePath: chromePath,
-    headless: true,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--use-gl=angle",
-      "--use-angle=swiftshader",
-      "--enable-webgl",
-      "--enable-unsafe-swiftshader",
-      "--ignore-gpu-blocklist"
-    ]
-  });
+  const requestedWorkers = Math.max(1, Math.min(8, Math.trunc(opts.workers ?? 1)));
+  const workerCount = Math.min(requestedWorkers, Math.max(1, totalToRender));
 
-  const keepFramesDir = opts.format === "png" ? path.resolve(opts.outputPath) : opts.framesDir ? path.resolve(opts.framesDir) : undefined;
+  const explicitKeepFramesDir =
+    opts.format === "png"
+      ? path.resolve(opts.outputPath)
+      : opts.framesDir
+        ? path.resolve(opts.framesDir)
+        : undefined;
+  let tempFramesDir: string | undefined;
+  const keepFramesDir =
+    explicitKeepFramesDir ??
+    (workerCount > 1
+      ? (tempFramesDir = path.join(path.dirname(path.resolve(opts.outputPath)), `.h6-frames-${process.pid}-${Date.now()}`))
+      : undefined);
+
   if (keepFramesDir) {
     fs.mkdirSync(keepFramesDir, { recursive: true });
   }
@@ -403,64 +407,148 @@ window.__h6Dispose = () => {
       : undefined;
 
   let framesRendered = 0;
+  let completedTotal = resumedFromCheckpoint;
+
+  const launchArgs = [
+    "--no-sandbox",
+    "--disable-setuid-sandbox",
+    "--use-gl=angle",
+    "--use-angle=swiftshader",
+    "--enable-webgl",
+    "--enable-unsafe-swiftshader",
+    "--ignore-gpu-blocklist"
+  ];
+
+  const writeCheckpoint = () => {
+    if (!checkpointPath) return;
+    const cp: ExportCheckpoint = {
+      irHash: ir.metadata.irHash ?? "",
+      width: ir.film.width,
+      height: ir.film.height,
+      startFrame,
+      endFrame,
+      completedFrames: Array.from(completedSet).sort((a, b) => a - b)
+    };
+    fs.writeFileSync(checkpointPath, JSON.stringify(cp));
+  };
 
   try {
-    const page = await browser.newPage({ viewport: { width: ir.film.width, height: ir.film.height } });
-    page.on("pageerror", (err) => {
-      throw err;
-    });
-    await page.goto(`${baseUrl}/__h6/harness.html`, { waitUntil: "domcontentloaded" });
-    await page.evaluate(() => (window as unknown as { __h6Init(): Promise<unknown> }).__h6Init());
+    if (workerCount <= 1) {
+      const browser = await chromium.launch({
+        executablePath: chromePath,
+        headless: true,
+        args: launchArgs
+      });
+      try {
+        const page = await browser.newPage({ viewport: { width: ir.film.width, height: ir.film.height } });
+        page.on("pageerror", (err) => {
+          throw err;
+        });
+        await page.goto(`${baseUrl}/__h6/harness.html`, { waitUntil: "domcontentloaded" });
+        await page.evaluate(() => (window as unknown as { __h6Init(): Promise<unknown> }).__h6Init());
 
-    for (let f = startFrame; f < endFrame; f++) {
-      if (opts.signal?.aborted) {
-        streamingEncoder?.abort();
-        throw new DOMException("Export aborted", "AbortError");
-      }
+        for (let f = startFrame; f < endFrame; f++) {
+          if (opts.signal?.aborted) {
+            streamingEncoder?.abort();
+            throw new DOMException("Export aborted", "AbortError");
+          }
 
-      if (keepFramesDir && completedSet.has(f)) {
-        opts.onProgress?.({ frame: f, done: f - startFrame + 1, total: totalToRender });
-        continue;
-      }
+          if (keepFramesDir && completedSet.has(f)) {
+            opts.onProgress?.({ frame: f, done: f - startFrame + 1, total: totalToRender });
+            continue;
+          }
 
-      const dataUrl = await page.evaluate(
-        (idx) => (window as unknown as { __h6RenderFrame(i: number): Promise<string> }).__h6RenderFrame(idx),
-        f
-      );
-      const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-      const pngBuf = Buffer.from(base64, "base64");
+          const dataUrl = await page.evaluate(
+            (idx) => (window as unknown as { __h6RenderFrame(i: number): Promise<string> }).__h6RenderFrame(idx),
+            f
+          );
+          const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+          const pngBuf = Buffer.from(base64, "base64");
 
-      if (keepFramesDir) {
-        const frameFile = path.join(keepFramesDir, `frame_${String(f).padStart(6, "0")}.png`);
-        fs.writeFileSync(frameFile, pngBuf);
-        completedSet.add(f);
-        if (checkpointPath && (framesRendered % 10 === 0 || f === endFrame - 1)) {
-          const cp: ExportCheckpoint = {
-            irHash: ir.metadata.irHash ?? "",
-            width: ir.film.width,
-            height: ir.film.height,
-            startFrame,
-            endFrame,
-            completedFrames: Array.from(completedSet).sort((a, b) => a - b)
-          };
-          fs.writeFileSync(checkpointPath, JSON.stringify(cp));
+          if (keepFramesDir) {
+            const frameFile = path.join(keepFramesDir, `frame_${String(f).padStart(6, "0")}.png`);
+            fs.writeFileSync(frameFile, pngBuf);
+            completedSet.add(f);
+            if (framesRendered % 10 === 0 || f === endFrame - 1) {
+              writeCheckpoint();
+            }
+          }
+
+          if (streamingEncoder) {
+            await streamingEncoder.writeFrame(pngBuf);
+          }
+
+          framesRendered++;
+          completedTotal++;
+          opts.onProgress?.({ frame: f, done: completedTotal, total: totalToRender });
         }
+
+        await page.evaluate(() => (window as unknown as { __h6Dispose(): void }).__h6Dispose());
+      } finally {
+        await browser.close();
+      }
+    } else {
+      // Multi-worker parallel contiguous-segment rendering across CPU cores
+      const pendingFrames: number[] = [];
+      for (let f = startFrame; f < endFrame; f++) {
+        if (!completedSet.has(f)) pendingFrames.push(f);
       }
 
-      if (streamingEncoder) {
-        await streamingEncoder.writeFrame(pngBuf);
+      const chunks: number[][] = Array.from({ length: workerCount }, () => []);
+      const perWorker = Math.ceil(pendingFrames.length / workerCount);
+      for (let w = 0; w < workerCount; w++) {
+        chunks[w] = pendingFrames.slice(w * perWorker, (w + 1) * perWorker);
       }
 
-      framesRendered++;
-      opts.onProgress?.({ frame: f, done: f - startFrame + 1, total: totalToRender });
+      await Promise.all(
+        chunks
+          .filter((c) => c.length > 0)
+          .map(async (chunk) => {
+            const browser = await chromium.launch({
+              executablePath: chromePath,
+              headless: true,
+              args: launchArgs
+            });
+            try {
+              const page = await browser.newPage({ viewport: { width: ir.film.width, height: ir.film.height } });
+              page.on("pageerror", (err) => {
+                throw err;
+              });
+              await page.goto(`${baseUrl}/__h6/harness.html`, { waitUntil: "domcontentloaded" });
+              await page.evaluate(() => (window as unknown as { __h6Init(): Promise<unknown> }).__h6Init());
+
+              for (const f of chunk) {
+                if (opts.signal?.aborted) {
+                  throw new DOMException("Export aborted", "AbortError");
+                }
+                const dataUrl = await page.evaluate(
+                  (idx) => (window as unknown as { __h6RenderFrame(i: number): Promise<string> }).__h6RenderFrame(idx),
+                  f
+                );
+                const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+                const pngBuf = Buffer.from(base64, "base64");
+                const frameFile = path.join(keepFramesDir!, `frame_${String(f).padStart(6, "0")}.png`);
+                fs.writeFileSync(frameFile, pngBuf);
+                completedSet.add(f);
+                framesRendered++;
+                completedTotal++;
+                if (framesRendered % 20 === 0) {
+                  writeCheckpoint();
+                }
+                opts.onProgress?.({ frame: f, done: completedTotal, total: totalToRender });
+              }
+              await page.evaluate(() => (window as unknown as { __h6Dispose(): void }).__h6Dispose());
+            } finally {
+              await browser.close();
+            }
+          })
+      );
+      writeCheckpoint();
     }
-
-    await page.evaluate(() => (window as unknown as { __h6Dispose(): void }).__h6Dispose());
   } catch (err) {
     streamingEncoder?.abort();
     throw err;
   } finally {
-    await browser.close();
     server.close();
   }
 
@@ -484,6 +572,9 @@ window.__h6Dispose = () => {
     if (tempAudioPath && fs.existsSync(tempAudioPath)) {
       fs.unlinkSync(tempAudioPath);
     }
+    if (tempFramesDir && fs.existsSync(tempFramesDir)) {
+      fs.rmSync(tempFramesDir, { recursive: true, force: true });
+    }
   }
 
   // Verify A/V duration alignment within 1 frame if probed
@@ -500,11 +591,12 @@ window.__h6Dispose = () => {
   return {
     ir,
     outputPath: path.resolve(opts.outputPath),
-    ...(keepFramesDir ? { framesDir: keepFramesDir } : {}),
+    ...(explicitKeepFramesDir ? { framesDir: explicitKeepFramesDir } : {}),
     framesRendered,
     resumedFromCheckpoint,
     audioMixed,
     tiled: useTiled,
+    workers: workerCount,
     ...(probe ? { probe } : {}),
     elapsedMs: Date.now() - startedAt
   };

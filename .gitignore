@@ -4,6 +4,7 @@ dist/
 .turbo/
 coverage/
 output/
+artifacts/
 tmp/
 .html6-cache/
 .html6-checkpoint.json

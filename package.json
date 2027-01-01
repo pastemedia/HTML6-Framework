@@ -18,8 +18,12 @@
     "test:integration": "vitest run tests/integration",
     "test:e2e": "vitest run tests/e2e",
     "generate:fixtures": "tsx scripts/generate-fixtures.ts",
+    "lint:licenses": "tsx scripts/lint-licenses.ts",
     "check:bundles": "tsx benchmarks/bundle-budget.ts",
     "bench": "tsx benchmarks/token-comparison.ts && tsx benchmarks/render-baseline.ts",
+    "generate:sbom": "node packages/cli/dist/index.js sbom --out artifacts/sbom.json",
+    "release:sign": "tsx scripts/sign-release.ts",
+    "verify:60s": "tsx scripts/verify-60s-reference.ts",
     "html6": "node packages/cli/dist/index.js"
   },
   "devDependencies": {

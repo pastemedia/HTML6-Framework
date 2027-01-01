@@ -5,6 +5,7 @@ import { registerTheme } from "@omega/html6-themes";
 import {
   createCanvas2DSoftwareAdapter,
   createThreeWebGL2Adapter,
+  createThreeWebGPUAdapter,
   type RendererAdapter
 } from "@omega/html6-renderer-three";
 
@@ -22,8 +23,10 @@ export interface Html6Plugin {
 
 const rendererFactories = new Map<string, () => RendererAdapter>([
   ["three-webgl2", createThreeWebGL2Adapter],
+  ["three-webgpu", createThreeWebGPUAdapter],
   ["auto", createThreeWebGL2Adapter],
   ["webgl2", createThreeWebGL2Adapter],
+  ["webgpu", createThreeWebGPUAdapter],
   ["canvas2d", createCanvas2DSoftwareAdapter],
   ["software", createCanvas2DSoftwareAdapter]
 ]);

@@ -19,7 +19,7 @@ import {
   type WeatherType
 } from "@omega/html6-ir";
 import { computeBlendWeight, easeValue, lerp, lerpVec3 } from "./interpolation.js";
-import { bakePhysicsTrack, sampleBakedPhysics, type BakedPhysicsTrack } from "./physics.js";
+import { bakeMultiBodyPhysics, sampleBakedPhysics, type BakedPhysicsTrack, type RigidBodyConfig } from "./physics.js";
 
 export interface ActiveActionState {
   actionId: string;
@@ -107,29 +107,30 @@ function getBakedPhysicsForProp(ir: SceneIR, scene: SceneNodeIR, propId: string)
   const cached = sceneMap.get(key);
   if (cached) return cached;
 
+  const configs: RigidBodyConfig[] = [];
   for (const layer of scene.layers) {
     for (const item of layer.items) {
-      if (item.kind === "prop" && item.id === propId && item.physics?.mode === "dynamic") {
-        const track = bakePhysicsTrack(
-          {
-            id: item.id,
-            initialPosition: item.transform.position,
-            ...(item.physics.velocity ? { initialVelocity: item.physics.velocity } : {}),
-            mass: item.physics.mass,
-            restitution: item.physics.restitution,
-            linearDamping: item.physics.linearDamping,
-            groundY: item.physics.groundY,
-            radius: item.physics.radius
-          },
-          scene.durationFrames,
-          ir.film.fps
-        );
-        sceneMap.set(key, track);
-        return track;
+      if (item.kind === "prop" && item.physics) {
+        configs.push({
+          id: item.id,
+          mode: item.physics.mode,
+          initialPosition: item.transform.position,
+          ...(item.physics.velocity ? { initialVelocity: item.physics.velocity } : {}),
+          mass: item.physics.mass,
+          restitution: item.physics.restitution,
+          linearDamping: item.physics.linearDamping,
+          groundY: item.physics.groundY,
+          radius: item.physics.radius
+        });
       }
     }
   }
-  return undefined;
+  if (configs.length === 0) return undefined;
+  const baked = bakeMultiBodyPhysics(configs, scene.durationFrames, ir.film.fps);
+  for (const [id, track] of baked.entries()) {
+    sceneMap.set(`${scene.id}:${id}`, track);
+  }
+  return sceneMap.get(key);
 }
 
 function getEmotionMorphs(emotion: string): Record<string, number> {

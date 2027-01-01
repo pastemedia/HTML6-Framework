@@ -7,11 +7,20 @@
     "bones": {
       "Hips": "Hips",
       "Spine": "Spine",
+      "Neck": "Neck",
       "Head": "Head",
       "LeftUpperArm": "LeftUpperArm",
+      "LeftLowerArm": "LeftLowerArm",
+      "LeftHand": "LeftHand",
       "RightUpperArm": "RightUpperArm",
+      "RightLowerArm": "RightLowerArm",
+      "RightHand": "RightHand",
       "LeftUpperLeg": "LeftUpperLeg",
-      "RightUpperLeg": "RightUpperLeg"
+      "LeftLowerLeg": "LeftLowerLeg",
+      "LeftFoot": "LeftFoot",
+      "RightUpperLeg": "RightUpperLeg",
+      "RightLowerLeg": "RightLowerLeg",
+      "RightFoot": "RightFoot"
     }
   },
   "clips": [
@@ -33,7 +42,10 @@
   ],
   "morphTargets": [
     "jawOpen",
-    "smile"
+    "smile",
+    "frown",
+    "browUp",
+    "browDown"
   ],
   "voice": {
     "id": "hero-voice",
@@ -42,18 +54,23 @@
     ]
   },
   "costumes": [
-    "default"
+    "default",
+    "royal",
+    "stealth",
+    "crimson",
+    "forest",
+    "gold"
   ],
   "scale": 1,
   "bounds": {
     "min": [
-      -0.4,
+      -0.42,
       0,
       -0.25
     ],
     "max": [
-      0.4,
-      1.72,
+      0.42,
+      1.76,
       0.25
     ]
   },

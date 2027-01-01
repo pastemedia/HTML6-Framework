@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bridge;
+
 use serde::Serialize;
-use std::path::PathBuf;
 use std::process::Command;
 
 #[derive(Serialize)]
@@ -12,20 +13,8 @@ struct CliBridgeResult {
     stderr: String,
 }
 
-fn resolve_html6_cli() -> (String, Vec<String>) {
-    // Prefer local workspace CLI entrypoint when running inside the monorepo
-    let local_cli = PathBuf::from("../../../packages/cli/dist/index.js");
-    if local_cli.exists() {
-        return (
-            "node".to_string(),
-            vec![local_cli.to_string_lossy().to_string()],
-        );
-    }
-    ("html6".to_string(), vec![])
-}
-
 fn run_html6_args(args: &[String]) -> Result<CliBridgeResult, String> {
-    let (bin, mut base_args) = resolve_html6_cli();
+    let (bin, mut base_args) = bridge::resolve_html6_cli();
     base_args.extend(args.iter().cloned());
 
     let output = Command::new(&bin)
@@ -52,22 +41,15 @@ fn export_film(
     output_path: String,
     format: String,
     tiled: Option<bool>,
+    workers: Option<u32>,
 ) -> Result<CliBridgeResult, String> {
-    if !matches!(format.as_str(), "mp4" | "webm" | "png") {
-        return Err(format!("Unsupported export format: {}", format));
-    }
-    let mut args = vec![
-        "render".to_string(),
-        film_path,
-        "--format".to_string(),
-        format,
-        "--output".to_string(),
-        output_path,
-        "--json".to_string(),
-    ];
-    if tiled.unwrap_or(false) {
-        args.push("--tiled".to_string());
-    }
+    let args = bridge::build_export_args(
+        &film_path,
+        &output_path,
+        &format,
+        tiled.unwrap_or(false),
+        workers,
+    )?;
     run_html6_args(&args)
 }
 
@@ -77,16 +59,7 @@ fn pack_aiv(
     output_path: String,
     with_preview: Option<bool>,
 ) -> Result<CliBridgeResult, String> {
-    let mut args = vec![
-        "pack".to_string(),
-        film_path,
-        "--output".to_string(),
-        output_path,
-        "--json".to_string(),
-    ];
-    if with_preview.unwrap_or(false) {
-        args.push("--with-preview".to_string());
-    }
+    let args = bridge::build_pack_args(&film_path, &output_path, with_preview.unwrap_or(false))?;
     run_html6_args(&args)
 }
 

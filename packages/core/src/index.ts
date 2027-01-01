@@ -21,6 +21,7 @@ export {
   evaluateSceneAtLocalFrame,
   computeFrameStateHash,
   bakePhysicsTrack,
+  bakeMultiBodyPhysics,
   sampleBakedPhysics
 } from "@omega/html6-timeline";
 export { solveCameraPose, validateShotContinuity } from "@omega/html6-camera";
@@ -29,6 +30,8 @@ export {
   exportSRT,
   exportWebVTT,
   solveActorLookAt,
+  solveTwoBoneFootIK,
+  evaluateSecondaryMotion,
   validateLipSyncLanguage,
   retargetAnimationTracks,
   generateEnvelopeVisemesFromPCM
@@ -41,4 +44,8 @@ export {
   auditAssetLockfile,
   contentAddressedAssetPath
 } from "@omega/html6-assets";
-export { createThreeWebGL2Adapter, createCanvas2DSoftwareAdapter } from "@omega/html6-renderer-three";
+export {
+  createThreeWebGL2Adapter,
+  createThreeWebGPUAdapter,
+  createCanvas2DSoftwareAdapter
+} from "@omega/html6-renderer-three";

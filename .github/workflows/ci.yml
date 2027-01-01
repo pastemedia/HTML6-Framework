@@ -21,13 +21,27 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Build all packages
+        run: pnpm build
       - name: Generate deterministic MIT fixtures
         run: pnpm generate:fixtures
       - name: Typecheck
         run: pnpm typecheck
-      - name: Build all packages
-        run: pnpm build
+      - name: License & asset provenance audit
+        run: pnpm lint:licenses
+      - name: Dependency security audit (high/critical)
+        run: pnpm audit --audit-level=high
       - name: Unit and integration tests
         run: pnpm test:unit && pnpm test:integration
+      - name: Film release-gate CLI audit
+        run: |
+          pnpm html6 audit examples/quick-start/film.html
+          pnpm html6 audit examples/reference-short-60s/film.html
       - name: Verify bundle gzip budgets
         run: pnpm check:bundles
+      - name: Generate CycloneDX 1.5 SBOM & verify Ed25519 release signing
+        run: |
+          pnpm generate:sbom
+          pnpm release:sign
+      - name: Rust Tauri bridge unit tests
+        run: rustc --test apps/studio/src-tauri/src/bridge.rs -o /tmp/h6-bridge-test && /tmp/h6-bridge-test

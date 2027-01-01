@@ -19,19 +19,19 @@
       "materialProfile": "stylized",
       "bounds": {
         "min": [
-          -22,
+          -24,
           -0.2,
-          -22
+          -24
         ],
         "max": [
-          22,
-          5.7,
-          22
+          24,
+          6,
+          24
         ]
       },
-      "provenance": "Procedurally generated MIT-licensed binary GLB fixture",
-      "sha256": "b65e363c1876fc64a214d1d33ca3ac226634b372c5622568bfe8c7e033bebcf5",
-      "size": 13276
+      "provenance": "Procedurally generated MIT-licensed stylized village GLB (gabled cottages, chimneys, pine trees, lanterns, hills)",
+      "sha256": "37d03e39975d5d016d077db55ff45a1320a448dae20933ef2a59ef3c7445665a",
+      "size": 30716
     },
     "hero@1": {
       "id": "hero",
@@ -52,19 +52,19 @@
       "materialProfile": "stylized",
       "bounds": {
         "min": [
-          -0.4,
+          -0.42,
           0,
           -0.25
         ],
         "max": [
-          0.4,
-          1.72,
+          0.42,
+          1.76,
           0.25
         ]
       },
-      "provenance": "Procedurally generated MIT-licensed rigged humanoid GLB with idle/walk/wave clips & morphs",
-      "sha256": "28fec411d8585c215b0c4f9623a8006831c306fbbbf9ca5d1f7a7a71f332e1c7",
-      "size": 10548
+      "provenance": "Procedurally generated MIT-licensed articulated humanoid GLB with full limbs, scarf secondary motion, 5 morphs & clips",
+      "sha256": "33bb89e6b1ccfc528fe49886b16e1ca168aee0ef3e2e8beda1dfd3147b8c80ff",
+      "size": 49292
     },
     "companion@1": {
       "id": "companion",
@@ -85,19 +85,19 @@
       "materialProfile": "stylized",
       "bounds": {
         "min": [
-          -0.4,
+          -0.42,
           0,
           -0.25
         ],
         "max": [
-          0.4,
-          1.72,
+          0.42,
+          1.76,
           0.25
         ]
       },
-      "provenance": "Procedurally generated MIT-licensed second humanoid actor GLB",
-      "sha256": "d18593b41ae112f8bc788dd7242180fc2a600ff3b8ad4a5b6e54d95f980c2a1d",
-      "size": 10568
+      "provenance": "Procedurally generated MIT-licensed articulated companion humanoid GLB",
+      "sha256": "8cc32ff2dc97c75b8895abad55714c525be779a2f6db2a52af7d8bad03406412",
+      "size": 49320
     },
     "crate@1": {
       "id": "crate",
@@ -117,19 +117,19 @@
       "materialProfile": "stylized",
       "bounds": {
         "min": [
-          -0.375,
+          -0.38,
           0,
-          -0.375
+          -0.38
         ],
         "max": [
-          0.375,
-          0.75,
-          0.375
+          0.38,
+          0.76,
+          0.38
         ]
       },
-      "provenance": "Procedurally generated MIT-licensed prop GLB",
-      "sha256": "3efc240ee8f646d7f340d608e9488bf91268c9d95836778bf7b10e726e0dd952",
-      "size": 1588
+      "provenance": "Procedurally generated MIT-licensed iron-banded wooden crate GLB",
+      "sha256": "49e0df9ed6212a2866cce1c8beeeac36f3e40bd02d86eb5f2fddf8e256662332",
+      "size": 4228
     },
     "sky-matte@1": {
       "id": "sky-matte",

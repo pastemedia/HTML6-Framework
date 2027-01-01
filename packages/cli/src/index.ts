@@ -21,7 +21,9 @@ import {
   checkFfmpegAvailable,
   createPreviewWebp,
   exportFilmHeadless,
-  resolveChromeExecutable
+  resolveBlenderExecutable,
+  resolveChromeExecutable,
+  translateSceneIRToBlenderPython
 } from "@omega/html6-exporter";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -972,6 +974,44 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       if (!filePath || !fs.existsSync(filePath)) {
         return emit(2, { ok: false, error: "Film HTML file not found." }, "Error: film HTML file not found.");
       }
+
+      if (flags["blender-script"]) {
+        const absFilm = path.resolve(filePath);
+        const html = fs.readFileSync(absFilm, "utf8");
+        const compiled = compileHtml6(html, {
+          file: absFilm,
+          strict: true,
+          offline: true,
+          shorthand,
+          resolveStylesheet: createLocalStylesheetResolver(path.dirname(absFilm))
+        });
+        if (!compiled.ok || !compiled.ir) {
+          return emit(1, { ok: false, diagnostics: compiled.diagnostics }, "Cannot translate invalid film for Blender.");
+        }
+        const { lockfile, baseDir } = findLockfileForFilm(absFilm);
+        const scriptOut = path.resolve(String(flags["blender-script"]));
+        const framesOut = path.resolve(String(flags.output ?? flags.out ?? "./output/blender-frames"));
+        const translated = translateSceneIRToBlenderPython(compiled.ir, {
+          outputFramesDir: framesOut,
+          assetBaseDir: baseDir,
+          lockfile,
+          ...(flags.start !== undefined ? { startFrame: Number(flags.start) } : {}),
+          ...(flags.end !== undefined ? { endFrame: Number(flags.end) } : {})
+        });
+        fs.mkdirSync(path.dirname(scriptOut), { recursive: true });
+        fs.writeFileSync(scriptOut, translated.script);
+        return emit(
+          0,
+          {
+            ok: true,
+            scriptPath: scriptOut,
+            blenderAvailable: Boolean(resolveBlenderExecutable()),
+            fidelity: translated.fidelity
+          },
+          `Translated Blender script -> ${scriptOut} (${translated.fidelity.translatedObjects} objects, ${translated.fidelity.translatedLights} lights)`
+        );
+      }
+
       const format = String(flags.format ?? "mp4") as "mp4" | "webm" | "png";
       const outputPath = path.resolve(
         String(flags.output ?? flags.out ?? (format === "png" ? "./output/frames" : `./output/film.${format}`))
@@ -990,6 +1030,7 @@ export async function runCli(argv: string[]): Promise<CliResult> {
         ...(flags.tiled ? { tiled: true } : {}),
         ...(flags["tile-size"] !== undefined ? { tileSize: Number(flags["tile-size"]) } : {}),
         ...(flags["tile-overlap"] !== undefined ? { tileOverlap: Number(flags["tile-overlap"]) } : {}),
+        ...(flags.workers !== undefined ? { workers: Number(flags.workers) } : {}),
         includeAudio: flags["no-audio"] ? false : true,
         resume: Boolean(flags.resume),
         shorthand
@@ -1003,10 +1044,11 @@ export async function runCli(argv: string[]): Promise<CliResult> {
           resumedFromCheckpoint: exportRes.resumedFromCheckpoint,
           audioMixed: exportRes.audioMixed,
           tiled: exportRes.tiled,
+          workers: exportRes.workers,
           probe: exportRes.probe,
           elapsedMs: exportRes.elapsedMs
         },
-        `Rendered ${exportRes.framesRendered} frame(s) -> ${exportRes.outputPath} in ${(exportRes.elapsedMs / 1000).toFixed(2)}s`
+        `Rendered ${exportRes.framesRendered} frame(s) with ${exportRes.workers} worker(s) -> ${exportRes.outputPath} in ${(exportRes.elapsedMs / 1000).toFixed(2)}s`
       );
     }
 

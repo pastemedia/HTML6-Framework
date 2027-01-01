@@ -13,9 +13,11 @@ import {
 } from "@omega/html6-timeline";
 import { solveCameraPose } from "@omega/html6-camera";
 import {
+  evaluateSecondaryMotion,
   evaluateVisemeMorphs,
   parseVisemeTrack,
   solveActorLookAt,
+  solveTwoBoneFootIK,
   type VisemeTrack
 } from "@omega/html6-actors";
 import {
@@ -49,6 +51,13 @@ interface InstantiatedSceneObject {
   root: THREE.Object3D;
   headNode?: THREE.Object3D;
   headRestRotation?: readonly [number, number, number];
+  secondaryNodes?: Array<{ node: THREE.Object3D; rest: readonly [number, number, number] }>;
+  legRig?: {
+    leftUpper?: THREE.Object3D;
+    leftLower?: THREE.Object3D;
+    rightUpper?: THREE.Object3D;
+    rightLower?: THREE.Object3D;
+  };
   costume?: string;
   mixer?: THREE.AnimationMixer;
   clips: Map<string, THREE.AnimationClip>;
@@ -553,11 +562,20 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           const morphMeshes: THREE.Mesh[] = [];
           let headNode: THREE.Object3D | undefined;
           let headRestRotation: readonly [number, number, number] | undefined;
+          const secondaryNodes: Array<{ node: THREE.Object3D; rest: readonly [number, number, number] }> = [];
+          const legRig: NonNullable<InstantiatedSceneObject["legRig"]> = {};
           root.traverse((n) => {
             if (n.name === "Head" && !headNode) {
               headNode = n;
               headRestRotation = [n.rotation.x, n.rotation.y, n.rotation.z];
             }
+            if (n.name === "Scarf" || n.name === "Cape" || n.name === "HairTail") {
+              secondaryNodes.push({ node: n, rest: [n.rotation.x, n.rotation.y, n.rotation.z] });
+            }
+            if (n.name === "LeftUpperLeg") legRig.leftUpper = n;
+            if (n.name === "LeftLowerLeg") legRig.leftLower = n;
+            if (n.name === "RightUpperLeg") legRig.rightUpper = n;
+            if (n.name === "RightLowerLeg") legRig.rightLower = n;
             if (n instanceof THREE.Mesh && n.morphTargetInfluences && n.morphTargetDictionary) {
               morphMeshes.push(n);
             }
@@ -572,6 +590,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
             root,
             ...(headNode ? { headNode } : {}),
             ...(headRestRotation ? { headRestRotation } : {}),
+            ...(secondaryNodes.length > 0 ? { secondaryNodes } : {}),
+            ...(legRig.leftUpper || legRig.rightUpper ? { legRig } : {}),
             ...(item.kind === "actor" && item.costume ? { costume: item.costume } : {}),
             ...(mixer ? { mixer } : {}),
             clips,
@@ -799,6 +819,33 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           }
         } else if (inst.headRestRotation && evalObj.actions.length === 0 && !inst.mixer) {
           inst.headNode.rotation.set(inst.headRestRotation[0], inst.headRestRotation[1], inst.headRestRotation[2]);
+        }
+      }
+
+      // Deterministic cloth/hair secondary motion (always derived from rest pose + frame time)
+      if (inst.secondaryNodes && inst.secondaryNodes.length > 0) {
+        const isMoving = evalObj.actions.some((a) => a.clip.toLowerCase() === "walk" || a.clip.toLowerCase() === "run");
+        const sec = evaluateSecondaryMotion(
+          state.timeSeconds,
+          state.seed + inst.numericId * 31,
+          isMoving ? [0, 0, 1.2] : [0, 0, 0.1]
+        );
+        for (const entry of inst.secondaryNodes) {
+          entry.node.rotation.set(
+            entry.rest[0] + sec.pitchRad,
+            entry.rest[1] + sec.yawRad,
+            entry.rest[2] + sec.rollRad
+          );
+        }
+      }
+
+      // Analytical 2-bone Foot IK knee-bend grounding when an actor is elevated slightly or crouching
+      if (inst.legRig && inst.kind === "actor") {
+        const yPos = evalObj.transform.position[1];
+        if (yPos < -0.01 && inst.legRig.leftLower && inst.legRig.rightLower) {
+          const ik = solveTwoBoneFootIK([0, 0.74 + yPos, 0], [0, 0, 0], 0.37, 0.37, 0);
+          inst.legRig.leftLower.rotation.x = Math.max(inst.legRig.leftLower.rotation.x, ik.kneeBendRad);
+          inst.legRig.rightLower.rotation.x = Math.max(inst.legRig.rightLower.rotation.x, ik.kneeBendRad);
         }
       }
 
