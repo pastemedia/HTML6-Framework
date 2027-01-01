@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Omega HTML6 — Scroll-Driven 3D Web Experience</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: #070a12; color: #f8fafc; font-family: "Inter", system-ui, -apple-system, sans-serif; }
+    .scroll-track { position: relative; height: 420vh; }
+    .stage-sticky { position: sticky; top: 0; height: 100vh; width: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    canvas#hero-stage { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .hud-top { position: fixed; top: 20px; left: 24px; right: 24px; z-index: 10; display: flex; align-items: center; justify-content: space-between; pointer-events: none; }
+    .pill { backdrop-filter: blur(12px); background: rgba(10, 15, 28, 0.72); border: 1px solid rgba(255, 209, 102, 0.35); border-radius: 999px; padding: 8px 16px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #f8fafc; }
+    .progress-bar { position: fixed; bottom: 0; left: 0; height: 3px; width: 0%; background: linear-gradient(90deg, #38bdf8, #ffd166, #f472b6); z-index: 20; transition: width 40ms linear; }
+  </style>
+</head>
+<body>
+  <!-- Independent framework: Omega HTML6 (@omega/html6) — not a browser standard. -->
+  <div class="hud-top">
+    <div class="pill">Omega HTML6 &bull; Scroll-Driven 3D</div>
+    <div class="pill" id="scroll-readout">SCROLL 0% &bull; FRAME 0</div>
+  </div>
+  <div class="progress-bar" id="scroll-progress"></div>
+
+  <div class="scroll-track" id="scroll-trigger">
+    <div class="stage-sticky">
+      <canvas id="hero-stage" width="1280" height="720"></canvas>
+    </div>
+  </div>
+
+  <template id="scroll-film-source">
+    <h6-film id="scroll-3d-landing" fps="24" width="1280" height="720" seed="2027" scroll="true" class="theme-anime quality-high">
+      <h6-scene id="act-intro" duration="3s" weather="snow" grade="cool">
+        <h6-light id="key-1" intensity="1.2" class="light-moonlight shadow-soft"></h6-light>
+        <h6-camera id="cam-1" position="0 1.8 6.8" look-at="0 1.4 -2.5" class="lens-24"></h6-camera>
+        <h6-timeline>
+          <h6-shot id="sh-1" camera="cam-1" start="0s" end="3s" class="move-dolly-in"></h6-shot>
+          <h6-effect id="ef-rays-1" type="god-rays" start="0s" end="3s" intensity="0.7" color="#38bdf8"></h6-effect>
+          <h6-graphic id="g-split-1" preset="split-text" split="word" stagger="0.09" start="0.05s" end="2.9s" position="center"
+            title="CINEMATIC 3D ON THE WEB" subtitle="SCROLL TO SCRUB EVERY DETERMINISTIC FRAME" accent="#38bdf8"></h6-graphic>
+        </h6-timeline>
+      </h6-scene>
+
+      <h6-transition type="zoom-blur" duration="0.5s"></h6-transition>
+
+      <h6-scene id="act-reveal" duration="3s" weather="dust" grade="vibrant">
+        <h6-light id="key-2" intensity="1.7" class="light-golden-hour shadow-soft"></h6-light>
+        <h6-camera id="cam-2" position="0 2.0 5.4" look-at="0 1.6 -2.0" class="lens-35"></h6-camera>
+        <h6-timeline>
+          <h6-shot id="sh-2" camera="cam-2" start="0s" end="3s" class="move-orbit"></h6-shot>
+          <h6-effect id="ef-fw" type="fireworks" start="0s" end="3s" intensity="1.3"></h6-effect>
+          <h6-effect id="ef-bloom" type="bloom" start="0s" end="3s" intensity="0.6"></h6-effect>
+          <h6-graphic id="g-split-2" preset="split-text" split="char" stagger="0.03" start="0.1s" end="2.9s" position="center"
+            title="OMEGA HTML6" subtitle="GPU SHADERS &bull; ALPHA EXPORT &bull; ZERO-JS SANDBOX" accent="#ffd166"></h6-graphic>
+        </h6-timeline>
+      </h6-scene>
+    </h6-film>
+  </template>
+
+  <script type="module">
+    import { createFilm } from "../../packages/core/dist/html6.min.js";
+    const markup = document.getElementById("scroll-film-source").innerHTML;
+    const canvas = document.getElementById("hero-stage");
+    const readout = document.getElementById("scroll-readout");
+    const bar = document.getElementById("scroll-progress");
+
+    const film = await createFilm(markup, { canvas, offline: true });
+    await film.prepare();
+    film.bindScroll({
+      triggerElement: document.getElementById("scroll-trigger"),
+      smoothing: 0.14,
+      onProgress(progress, frame) {
+        const pct = Math.round(progress * 100);
+        readout.textContent = `SCROLL ${pct}% • FRAME ${frame} / ${film.totalFrames - 1}`;
+        bar.style.width = `${pct}%`;
+      }
+    });
+  </script>
+</body>
+</html>

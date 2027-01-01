@@ -63,7 +63,17 @@ export type LightPreset =
   | "ambient";
 export type WeatherType = "clear" | "rain" | "snow" | "dust";
 export type ColorGradePreset = "none" | "warm" | "cool" | "sepia" | "noir" | "vibrant";
-export type TransitionType = "cut" | "fade" | "crossfade" | "dip-to-black";
+export type TransitionType =
+  | "cut"
+  | "fade"
+  | "crossfade"
+  | "dip-to-black"
+  | "wipe-left"
+  | "wipe-right"
+  | "radial-wipe"
+  | "zoom-blur"
+  | "glitch"
+  | "displacement";
 export type AudioBus = "dialogue" | "music" | "effects" | "ambience";
 export type InterpolationMode = "step" | "linear" | "cubic";
 export type LoopMode = "once" | "repeat" | "pingpong";
@@ -371,6 +381,7 @@ export interface SceneIR {
     quality: QualityProfile;
     totalFrames: number;
     transparent?: boolean;
+    scroll?: boolean;
     variables?: Record<string, string>;
     styles?: ResolvedStyles;
     location?: SourceLocation;

@@ -228,6 +228,37 @@ export function buildGraphicSvgDataUrl(
           ${subtitle ? `<div style="margin-top:${px(8)};font-size:${Math.round(18 * s)}px;font-weight:700;letter-spacing:0.18em;color:${accent};">${subtitle}</div>` : ""}
         </div>
       </div>`;
+  } else if (graphic.preset === "split-text") {
+    // Landing.love-inspired staggered kinetic split-text (masked slide-up + blur-to-sharp reveal)
+    const splitMode = String(graphic.props.split ?? "word").toLowerCase();
+    const staggerSec = Math.max(0.01, Math.min(0.4, Number(graphic.props.stagger ?? (splitMode === "char" ? 0.035 : 0.08))));
+    const rawTitle = String(graphic.props.title ?? "");
+    const tokens = splitMode === "char" ? Array.from(rawTitle) : rawTitle.split(/\s+/).filter(Boolean);
+    const revealDur = 0.42;
+    const tokenHtml = tokens
+      .map((tok, idx) => {
+        const localT = (elapsedSeconds - idx * staggerSec) / revealDur;
+        const e = easeOutCubic(localT);
+        const yPct = ((1 - e) * 118).toFixed(2);
+        const blurPx = ((1 - e) * 6 * s).toFixed(2);
+        const tokScale = (0.92 + e * 0.08).toFixed(4);
+        const safeTok = tok === " " ? "&#160;" : escapeXmlText(tok);
+        const gap = splitMode === "char" ? "0" : `0 ${px(8)}`;
+        return `<span style="display:inline-block;overflow:hidden;vertical-align:bottom;margin:${gap};"><span style="display:inline-block;transform:translateY(${yPct}%) scale(${tokScale});opacity:${e.toFixed(3)};filter:blur(${blurPx}px);">${safeTok}</span></span>`;
+      })
+      .join("");
+    const subDelay = Math.min(durationSeconds * 0.45, tokens.length * staggerSec * 0.65 + 0.12);
+    const subEase = easeOutCubic((elapsedSeconds - subDelay) / 0.45);
+    const barW = (easeOutCubic(elapsedSeconds / 0.65) * 100).toFixed(1);
+    bodyMarkup = `
+      <div style="
+        max-width:82%;text-align:center;color:#ffffff;font-family:${familyStack};
+        opacity:${outT.toFixed(3)};
+      ">
+        <div style="font-size:${Math.round(height * 0.082)}px;font-weight:900;line-height:1.08;letter-spacing:-0.02em;text-shadow:0 ${px(6)} ${px(28)} rgba(0,0,0,0.65);">${tokenHtml}</div>
+        <div style="height:${px(3)};width:${barW}%;max-width:${px(260)};margin:${px(14)} auto 0;background:linear-gradient(90deg,transparent,${accent},transparent);border-radius:999px;"></div>
+        ${subtitle ? `<div style="margin-top:${px(12)};font-size:${Math.round(height * 0.028)}px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:${accent};opacity:${subEase.toFixed(3)};transform:translateY(${((1 - subEase) * 14 * s).toFixed(2)}px);">${subtitle}</div>` : ""}
+      </div>`;
   } else {
     // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes & runtime interpolation
     const interpolated = extracted.markup

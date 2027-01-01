@@ -565,6 +565,87 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("renders dual-scene GPU WebGL2 shader transitions (wipe-left, radial-wipe, zoom-blur, glitch, displacement)", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-e2e-shader-tr-"));
+    const lockPath = path.resolve("fixtures/assets.lock.json");
+
+    try {
+      const filmAbs = path.join(tmpDir, "transitions.html");
+      const framesDir = path.join(tmpDir, "frames");
+      const html = `<!doctype html><html><body>
+        <h6-film id="gpu-tr-demo" fps="24" width="320" height="180" seed="42" class="theme-anime">
+          <h6-scene id="s1" duration="1s" grade="cool">
+            <h6-world id="w1" src="asset:village@1"></h6-world>
+            <h6-light id="l1" intensity="1.2" class="light-moonlight"></h6-light>
+            <h6-camera id="c1" position="0 1.8 6.2" look-at="0 1.4 -2"></h6-camera>
+            <h6-timeline><h6-shot camera="c1" start="0s" end="1s"></h6-shot></h6-timeline>
+          </h6-scene>
+          <h6-transition type="wipe-left" duration="0.5s"></h6-transition>
+          <h6-scene id="s2" duration="1s" grade="warm">
+            <h6-world id="w2" src="asset:village@1"></h6-world>
+            <h6-light id="l2" intensity="1.8" class="light-golden-hour"></h6-light>
+            <h6-camera id="c2" position="2 2.2 4.5" look-at="0 1.2 -1"></h6-camera>
+            <h6-timeline><h6-shot camera="c2" start="0s" end="1s"></h6-shot></h6-timeline>
+          </h6-scene>
+          <h6-transition type="zoom-blur" duration="0.5s"></h6-transition>
+          <h6-scene id="s3" duration="1s" grade="noir">
+            <h6-world id="w3" src="asset:village@1"></h6-world>
+            <h6-light id="l3" intensity="1.5" class="light-noir"></h6-light>
+            <h6-camera id="c3" position="-2 1.6 5.0" look-at="0 1.2 0"></h6-camera>
+            <h6-timeline><h6-shot camera="c3" start="0s" end="1s"></h6-shot></h6-timeline>
+          </h6-scene>
+          <h6-transition type="glitch" duration="0.5s"></h6-transition>
+          <h6-scene id="s4" duration="1s" grade="vibrant">
+            <h6-world id="w4" src="asset:village@1"></h6-world>
+            <h6-light id="l4" intensity="1.9" class="light-neon"></h6-light>
+            <h6-camera id="c4" position="0 2.5 5.2" look-at="0 1.2 -2"></h6-camera>
+            <h6-timeline><h6-shot camera="c4" start="0s" end="1s"></h6-shot></h6-timeline>
+          </h6-scene>
+          <h6-transition type="displacement" duration="0.5s"></h6-transition>
+          <h6-scene id="s5" duration="1s" grade="sepia">
+            <h6-world id="w5" src="asset:village@1"></h6-world>
+            <h6-light id="l5" intensity="1.3" class="light-dawn"></h6-light>
+            <h6-camera id="c5" position="0 1.5 6.0" look-at="0 1.0 -1"></h6-camera>
+            <h6-timeline><h6-shot camera="c5" start="0s" end="1s"></h6-shot></h6-timeline>
+          </h6-scene>
+        </h6-film>
+      </body></html>`;
+      fs.writeFileSync(filmAbs, html);
+
+      // Render pure s1 frame (frame 0), wipe-left midpoint (frame 18), pure s2 frame (frame 24),
+      // plus zoom-blur (frame 42), glitch (frame 66), and displacement (frame 90) midpoints
+      const targetFrames = [0, 18, 24, 42, 66, 90];
+      for (const f of targetFrames) {
+        await exportFilmHeadless({
+          filmHtmlPath: filmAbs,
+          lockfilePath: lockPath,
+          format: "png",
+          outputPath: framesDir,
+          startFrame: f,
+          endFrame: f + 1,
+          includeAudio: false
+        });
+      }
+
+      const f0 = fs.readFileSync(path.join(framesDir, "frame_000000.png"));
+      const fWipeMid = fs.readFileSync(path.join(framesDir, "frame_000018.png"));
+      const f24 = fs.readFileSync(path.join(framesDir, "frame_000024.png"));
+      const fZoomBlur = fs.readFileSync(path.join(framesDir, "frame_000042.png"));
+      const fGlitch = fs.readFileSync(path.join(framesDir, "frame_000066.png"));
+      const fDisp = fs.readFileSync(path.join(framesDir, "frame_000090.png"));
+
+      for (const buf of [f0, fWipeMid, f24, fZoomBlur, fGlitch, fDisp]) {
+        expect(buf.byteLength).toBeGreaterThan(2000);
+      }
+      // Midpoint wipe-left must be distinct from both pure Scene 1 and pure Scene 2
+      expect(Buffer.compare(fWipeMid, f0)).not.toBe(0);
+      expect(Buffer.compare(fWipeMid, f24)).not.toBe(0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
+
 
 

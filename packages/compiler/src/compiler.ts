@@ -491,6 +491,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       if (node.attrs.title) props.title = sanitizeOverlayText(node.attrs.title);
       if (node.attrs.subtitle) props.subtitle = sanitizeOverlayText(node.attrs.subtitle);
       if (node.attrs.accent) props.accent = node.attrs.accent.trim();
+      if (node.attrs.split) props.split = node.attrs.split.trim();
+      if (node.attrs.stagger !== undefined) props.stagger = Number(node.attrs.stagger);
       if (node.attrs.from !== undefined) props.from = Number(node.attrs.from);
       if (node.attrs.to !== undefined) props.to = Number(node.attrs.to);
       if (node.attrs.unit) props.unit = sanitizeOverlayText(node.attrs.unit);
@@ -1180,6 +1182,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
   }
 
   const transparent = options.transparent ?? parseBool(filmEl.attrs.transparent, false);
+  const scroll = parseBool(filmEl.attrs.scroll, false);
   const varsObj = options.variables && Object.keys(options.variables).length > 0 ? options.variables : undefined;
 
   const ir: SceneIR = {
@@ -1194,6 +1197,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       quality,
       totalFrames: cursorFrame,
       ...(transparent ? { transparent: true } : {}),
+      ...(scroll ? { scroll: true } : {}),
       ...(varsObj ? { variables: varsObj } : {}),
       styles: filmCascade.styles,
       location: filmEl.location

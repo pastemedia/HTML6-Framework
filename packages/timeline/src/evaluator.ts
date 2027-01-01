@@ -243,12 +243,13 @@ export function evaluateSceneAtLocalFrame(
   let activeTransition: ActiveTransitionState | undefined;
   if (includeTransition) {
     for (const tr of ir.transitions) {
-      if (tr.durationFrames <= 0) continue;
+      if (tr.durationFrames <= 0 || tr.type === "cut") continue;
       const fromSc = ir.scenes.find((s) => s.id === tr.fromScene);
       const toSc = ir.scenes.find((s) => s.id === tr.toScene);
       if (!fromSc || !toSc) continue;
 
-      if (tr.toScene === scene.id && sceneLocalFrame < tr.durationFrames) {
+      const isDipFade = tr.type === "fade" || tr.type === "dip-to-black";
+      if (isDipFade && tr.toScene === scene.id && sceneLocalFrame < tr.durationFrames) {
         activeTransition = {
           transition: tr,
           progress: (sceneLocalFrame + 0.5) / tr.durationFrames,

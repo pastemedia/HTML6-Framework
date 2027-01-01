@@ -33,7 +33,7 @@ import {
 import type { ThemePack } from "@omega/html6-themes";
 import type { AssetResolver } from "@omega/html6-assets";
 import { applyPerFrameMaterialState, applyThemeToObject } from "./materials.js";
-import { WebGL2PostProcessor } from "./postprocess.js";
+import { isShaderTransition, WebGL2PostProcessor } from "./postprocess.js";
 import type {
   AovRenderMode,
   FrameCaptureResult,
@@ -746,7 +746,11 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
   }
 
-  private renderScenePassToGl(state: EvaluatedFrameState, ir: SceneIR): { aperture?: number; hasCinemaSub: boolean } {
+  private renderScenePassToGl(
+    state: EvaluatedFrameState,
+    ir: SceneIR,
+    outputTarget: THREE.WebGLRenderTarget | null = null
+  ): { aperture?: number; hasCinemaSub: boolean } {
     if (!this.renderer || !this.scene || !this.camera || !this.theme) {
       throw new Error("Renderer not initialized.");
     }
@@ -966,7 +970,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.camera.updateProjectionMatrix();
 
     this.updateDeterministicWeather(state.weather, state.seed, state.timeSeconds, pose.lookAt);
-    this.renderWithAov(this.scene, this.camera, objMap, state, ir, camOv?.aperture);
+    this.renderWithAov(this.scene, this.camera, objMap, state, ir, camOv?.aperture, outputTarget);
 
     return {
       ...(camOv?.aperture !== undefined ? { aperture: camOv.aperture } : {}),
@@ -980,7 +984,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     objMap: Map<string, InstantiatedSceneObject>,
     state: EvaluatedFrameState,
     ir: SceneIR,
-    aperture?: number
+    aperture?: number,
+    outputTarget: THREE.WebGLRenderTarget | null = null
   ): void {
     if (!this.renderer) return;
     const isTransparent = this.transparent || Boolean(ir.film.transparent);
@@ -1005,20 +1010,28 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
           : 0.5;
         const dofAmount = aperture !== undefined && aperture <= 2.8 ? Math.max(0, (2.8 - aperture) / 1.8) : 0;
 
-        this.postProcessor.renderWithPost(this.renderer, scene, camera, {
-          bloomIntensity: bloomEff ? bloomEff.intensity : 0,
-          godRaysIntensity: flareEff ? flareEff.intensity * 0.75 : 0,
-          godRaysColor: String(flareEff?.params.color ?? "#ffd166"),
-          godRaysOrigin: [0.35 + flareT * 0.3, 0.72 + Math.sin((state.sceneLocalFrame / Math.max(1, fps)) * 1.4) * 0.04],
-          dofAmount,
-          vignetteIntensity: vignetteEff ? vignetteEff.intensity : this.theme.postDefaults.vignette,
-          grainIntensity: grainEff ? grainEff.intensity : this.theme.postDefaults.grain,
-          colorGrade: state.colorGrade,
-          frameSeed: state.seed + state.frame * 31,
-          transparent: isTransparent
-        });
+        this.postProcessor.renderWithPost(
+          this.renderer,
+          scene,
+          camera,
+          {
+            bloomIntensity: bloomEff ? bloomEff.intensity : 0,
+            godRaysIntensity: flareEff ? flareEff.intensity * 0.75 : 0,
+            godRaysColor: String(flareEff?.params.color ?? "#ffd166"),
+            godRaysOrigin: [0.35 + flareT * 0.3, 0.72 + Math.sin((state.sceneLocalFrame / Math.max(1, fps)) * 1.4) * 0.04],
+            dofAmount,
+            vignetteIntensity: vignetteEff ? vignetteEff.intensity : this.theme.postDefaults.vignette,
+            grainIntensity: grainEff ? grainEff.intensity : this.theme.postDefaults.grain,
+            colorGrade: state.colorGrade,
+            frameSeed: state.seed + state.frame * 31,
+            transparent: isTransparent
+          },
+          outputTarget
+        );
       } else {
+        this.renderer.setRenderTarget(outputTarget);
         this.renderer.render(scene, camera);
+        this.renderer.setRenderTarget(null);
       }
       return;
     }
@@ -1123,11 +1136,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     }
 
     const tr = state.activeTransition;
-    const isCrossfade =
+    const isGpuTransition =
       this.aovMode === "beauty" &&
-      tr?.transition.type === "crossfade" &&
-      this.crossfadeCanvas &&
-      this.crossfadeCtx;
+      Boolean(tr && isShaderTransition(tr.transition.type));
 
     let passMeta: { aperture?: number; hasCinemaSub: boolean } = { hasCinemaSub: false };
 
@@ -1144,23 +1155,33 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       );
     }
 
-    if (isCrossfade && tr) {
-      // TRUE dual-scene cross-dissolve: render outgoing scene + incoming scene and alpha-blend!
+    if (isGpuTransition && tr && isShaderTransition(tr.transition.type)) {
+      // TRUE dual-scene GPU WebGL2 shader transition (crossfade, wipe-left, wipe-right, radial-wipe, zoom-blur, glitch, displacement)
       const fromSc = ir.scenes.find((s) => s.id === tr.fromSceneId);
       const toSc = ir.scenes.find((s) => s.id === tr.toSceneId);
-      if (fromSc && toSc) {
+      if (fromSc && toSc && this.postProcessor) {
         const fromState = evaluateSceneAtLocalFrame(ir, fromSc, tr.fromSceneFrame, false);
         const toState = evaluateSceneAtLocalFrame(ir, toSc, tr.toSceneFrame, false);
 
+        this.renderScenePassToGl(fromState, ir, this.postProcessor.getTransitionTarget(0));
+        passMeta = this.renderScenePassToGl(toState, ir, this.postProcessor.getTransitionTarget(1));
+        this.postProcessor.renderTransition(
+          this.renderer,
+          tr.transition.type,
+          tr.progress,
+          state.seed + state.frame * 17
+        );
+        this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
+      } else if (fromSc && toSc && this.crossfadeCanvas && this.crossfadeCtx) {
+        const fromState = evaluateSceneAtLocalFrame(ir, fromSc, tr.fromSceneFrame, false);
+        const toState = evaluateSceneAtLocalFrame(ir, toSc, tr.toSceneFrame, false);
         this.renderScenePassToGl(fromState, ir);
-        this.crossfadeCtx!.clearRect(0, 0, this.width, this.height);
-        this.crossfadeCtx!.drawImage(this.glCanvas, 0, 0, this.width, this.height);
-
+        this.crossfadeCtx.clearRect(0, 0, this.width, this.height);
+        this.crossfadeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
         passMeta = this.renderScenePassToGl(toState, ir);
-
         this.compositeCtx.save();
         this.compositeCtx.globalAlpha = 1;
-        this.compositeCtx.drawImage(this.crossfadeCanvas!, 0, 0, this.width, this.height);
+        this.compositeCtx.drawImage(this.crossfadeCanvas, 0, 0, this.width, this.height);
         this.compositeCtx.globalAlpha = Math.max(0, Math.min(1, tr.progress));
         this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
         this.compositeCtx.restore();

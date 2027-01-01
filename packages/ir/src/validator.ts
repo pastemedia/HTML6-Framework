@@ -31,6 +31,7 @@ const sceneIRSchema = {
         quality: { enum: ["low", "medium", "high", "auto"] },
         totalFrames: { type: "integer", minimum: 0 },
         transparent: { type: "boolean" },
+        scroll: { type: "boolean" },
         variables: { type: "object", additionalProperties: { type: "string" } },
         styles: { type: "object" },
         location: { type: "object" }

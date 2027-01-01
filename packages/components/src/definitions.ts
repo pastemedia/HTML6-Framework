@@ -61,6 +61,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       theme: { type: "string", default: "semiflat", description: "Default theme pack ID." },
       quality: { type: "enum", values: ["low", "medium", "high", "auto"], default: "auto", description: "Render quality profile." },
       transparent: { type: "boolean", default: false, description: "Render with a transparent alpha channel for VP9/ProRes overlay export." },
+      scroll: { type: "boolean", default: false, description: "Bind film timeline to page scroll progress (0..1) for interactive 3D landing pages." },
       title: { type: "string", description: "Human-readable film title." }
     }
   },
@@ -353,7 +354,23 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     allowedChildren: [],
     attributes: {
       ...COMMON_ATTRS,
-      type: { type: "enum", required: true, values: ["cut", "fade", "crossfade", "dip-to-black"], description: "Transition type." },
+      type: {
+        type: "enum",
+        required: true,
+        values: [
+          "cut",
+          "fade",
+          "crossfade",
+          "dip-to-black",
+          "wipe-left",
+          "wipe-right",
+          "radial-wipe",
+          "zoom-blur",
+          "glitch",
+          "displacement"
+        ],
+        description: "Transition type (cut, fade, crossfade, dip-to-black, or GPU shader wipe/radial/zoom-blur/glitch/displacement)."
+      },
       duration: { type: "duration", required: true, description: "Transition duration." },
       from: { type: "idref", description: "Optional explicit source scene ID." },
       to: { type: "idref", description: "Optional explicit destination scene ID." }
@@ -404,13 +421,15 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       end: { type: "duration", description: "Graphic end time." },
       preset: {
         type: "enum",
-        values: ["custom", "glass-card", "lower-third", "badge", "stat-counter", "countdown-hud"],
+        values: ["custom", "glass-card", "lower-third", "badge", "stat-counter", "countdown-hud", "split-text"],
         default: "custom",
-        description: "Built-in HyperFrames-style motion graphics preset or custom HTML/SVG."
+        description: "Built-in HyperFrames/Landing.love motion graphics preset or custom HTML/SVG."
       },
       title: { type: "string", description: "Primary title text for built-in presets." },
       subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets." },
       accent: { type: "string", description: "Primary accent hex color (e.g. #ffd166)." },
+      split: { type: "enum", values: ["word", "char"], default: "word", description: "Token granularity for split-text kinetic reveal." },
+      stagger: { type: "number", default: 0.08, description: "Per-word or per-character stagger delay in seconds (for split-text)." },
       from: { type: "number", default: 0, description: "Animated counter start value (for stat-counter)." },
       to: { type: "number", default: 100, description: "Animated counter end value (for stat-counter)." },
       unit: { type: "string", description: "Optional suffix/unit for stat-counter (e.g. %, +, K)." },

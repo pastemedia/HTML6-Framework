@@ -300,6 +300,116 @@ export class FilmInstance {
     }
   }
 
+  private scrollCleanup: (() => void) | undefined;
+
+  /**
+   * Binds film timeline playback deterministically to page or container scroll progress [0..1]
+   * so any HTML6 film runs as an interactive 3D scroll-driven website (Landing.love style).
+   * Returns an unbind function and also cleans up automatically on dispose().
+   */
+  bindScroll(options: ScrollBindOptions = {}): () => void {
+    this.scrollCleanup?.();
+    if (typeof window === "undefined") {
+      return () => {};
+    }
+    this.pause();
+
+    const target = options.container ?? window;
+    const smoothing = Math.max(0, Math.min(0.92, options.smoothing ?? 0));
+    const totalFrames = Math.max(1, this.ir.film.totalFrames);
+    let targetFrame = this.currentFrame;
+    let smoothedFrame = this.currentFrame;
+    let rafId: number | undefined;
+    let active = true;
+
+    const readProgressAndFrame = () => {
+      let scrollY = 0;
+      let startPx = options.startPx ?? 0;
+      let endPx = options.endPx;
+
+      if (options.triggerElement) {
+        const rect = options.triggerElement.getBoundingClientRect();
+        const scrollable = Math.max(1, options.triggerElement.offsetHeight - window.innerHeight);
+        scrollY = -rect.top;
+        startPx = options.startPx ?? 0;
+        endPx = options.endPx ?? scrollable;
+      } else if (target === window) {
+        scrollY = window.scrollY || document.documentElement.scrollTop || 0;
+        const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+        endPx = options.endPx ?? maxScroll;
+      } else {
+        const el = target as HTMLElement;
+        scrollY = el.scrollTop;
+        const maxScroll = Math.max(1, el.scrollHeight - el.clientHeight);
+        endPx = options.endPx ?? maxScroll;
+      }
+
+      const computed = computeScrollFrame(scrollY, startPx, endPx ?? 1, totalFrames);
+      targetFrame = computed.frame;
+      return computed;
+    };
+
+    const tick = () => {
+      rafId = undefined;
+      if (!active || this.disposed) return;
+      if (smoothing > 0.001) {
+        smoothedFrame += (targetFrame - smoothedFrame) * (1 - smoothing);
+        const rounded = Math.round(smoothedFrame);
+        if (rounded !== this.currentFrame) {
+          void this.seekFrame(rounded);
+        }
+        options.onProgress?.(
+          totalFrames <= 1 ? 0 : Math.max(0, Math.min(1, smoothedFrame / (totalFrames - 1))),
+          rounded
+        );
+        if (Math.abs(targetFrame - smoothedFrame) > 0.08 && typeof requestAnimationFrame !== "undefined") {
+          rafId = requestAnimationFrame(tick);
+        }
+      } else {
+        smoothedFrame = targetFrame;
+        if (targetFrame !== this.currentFrame) {
+          void this.seekFrame(targetFrame);
+        }
+        options.onProgress?.(
+          totalFrames <= 1 ? 0 : targetFrame / (totalFrames - 1),
+          targetFrame
+        );
+      }
+    };
+
+    const onScroll = () => {
+      if (!active || this.disposed) return;
+      readProgressAndFrame();
+      if (rafId === undefined && typeof requestAnimationFrame !== "undefined") {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    target.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+
+    // Initial sync at current scroll position
+    const init = readProgressAndFrame();
+    smoothedFrame = init.frame;
+    void this.seekFrame(init.frame);
+    options.onProgress?.(init.progress, init.frame);
+
+    const cleanup = () => {
+      active = false;
+      target.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (rafId !== undefined && typeof cancelAnimationFrame !== "undefined") {
+        cancelAnimationFrame(rafId);
+        rafId = undefined;
+      }
+      if (this.scrollCleanup === cleanup) {
+        this.scrollCleanup = undefined;
+      }
+    };
+    this.scrollCleanup = cleanup;
+    return cleanup;
+  }
+
   async export(options: ExportFilmOptions): Promise<{ outputPath?: string; bytes?: Uint8Array }> {
     if (options.signal?.aborted) {
       this.emit("cancelled", { phase: "export" });
@@ -314,6 +424,7 @@ export class FilmInstance {
   }
 
   dispose(): void {
+    this.scrollCleanup?.();
     this.pause();
     this.audioPlayer?.dispose();
     this.audioPlayer = undefined;
@@ -322,6 +433,40 @@ export class FilmInstance {
     this.listeners.clear();
     this.disposed = true;
   }
+}
+
+export interface ScrollBindOptions {
+  /** Scroll container (defaults to window). */
+  container?: Window | HTMLElement;
+  /** Optional tall trigger section whose vertical scroll progress drives the film. */
+  triggerElement?: HTMLElement;
+  /** Optional explicit start scroll offset in px (default 0). */
+  startPx?: number;
+  /** Optional explicit end scroll offset in px (defaults to max scrollable range). */
+  endPx?: number;
+  /** Optional inertial smoothing [0..0.92] (0 = exact 1:1 deterministic scrubbing). */
+  smoothing?: number;
+  /** Optional callback fired whenever scroll progress updates. */
+  onProgress?: (progress: number, frame: number) => void;
+}
+
+/**
+ * Pure deterministic scroll-to-frame mapper: maps scrollY within [startPx, endPx]
+ * to normalized progress [0..1] and integer frame [0..totalFrames-1].
+ */
+export function computeScrollFrame(
+  scrollY: number,
+  startPx: number,
+  endPx: number,
+  totalFrames: number
+): { progress: number; frame: number } {
+  const span = Math.max(1, endPx - startPx);
+  const progress = Math.max(0, Math.min(1, (scrollY - startPx) / span));
+  const maxFrame = Math.max(0, Math.trunc(totalFrames) - 1);
+  return {
+    progress,
+    frame: Math.round(progress * maxFrame)
+  };
 }
 
 export async function createFilm(
