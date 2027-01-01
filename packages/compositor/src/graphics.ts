@@ -7,6 +7,11 @@ export interface ActiveGraphicRenderItem {
   durationSeconds: number;
 }
 
+export interface GraphicRenderOptions {
+  /** Map from asset URI (e.g. "asset:display-font@1") to base64 data URI ("data:font/woff2;base64,..."). */
+  fontDataUris?: Record<string, string>;
+}
+
 function easeOutCubic(x: number): number {
   const t = Math.max(0, Math.min(1, x));
   return 1 - Math.pow(1 - t, 3);
@@ -20,17 +25,22 @@ function escapeXmlText(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function fontStack(lang: string): string {
+function escapeCssString(text: string): string {
+  return text.replace(/['"\\<>]/g, "");
+}
+
+function fontStack(lang: string, customFamily?: string): string {
+  const customPrefix = customFamily ? `'${escapeCssString(customFamily)}', ` : "";
   const code = lang.trim().toLowerCase().split("-")[0] ?? "en";
   switch (code) {
     case "mni":
-      return "'Noto Sans Meetei Mayek', 'Noto Sans Bengali', 'Noto Sans', sans-serif";
+      return `${customPrefix}'Noto Sans Meetei Mayek', 'Noto Sans Bengali', 'Noto Sans', sans-serif`;
     case "bn":
-      return "'Noto Sans Bengali', 'Noto Sans', sans-serif";
+      return `${customPrefix}'Noto Sans Bengali', 'Noto Sans', sans-serif`;
     case "hi":
-      return "'Noto Sans Devanagari', 'Noto Sans', sans-serif";
+      return `${customPrefix}'Noto Sans Devanagari', 'Noto Sans', sans-serif`;
     default:
-      return "'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif";
+      return `${customPrefix}'Noto Sans', 'Noto Sans Devanagari', 'Noto Sans Bengali', system-ui, -apple-system, sans-serif`;
   }
 }
 
@@ -54,15 +64,63 @@ function alignmentCss(position: string): string {
 }
 
 /**
+ * Extracts inline `<style>...</style>` blocks from custom `<h6-graphic>` HTML so they can be
+ * hoisted cleanly into the XHTML `<foreignObject>` `<style>` block and frame-locked deterministically.
+ */
+function extractInlineStyles(html: string): { css: string; markup: string } {
+  const blocks: string[] = [];
+  const markup = html.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_full, body: string) => {
+    const trimmed = body.trim();
+    if (trimmed) blocks.push(trimmed);
+    return "";
+  });
+  return { css: blocks.join("\n"), markup: markup.trim() };
+}
+
+/**
+ * Rewrites CSS animation declarations so every CSS `@keyframes` animation inside `<h6-graphic>`
+ * evaluates deterministically at the exact frame timestamp (`elapsedSeconds`) with zero JS
+ * using Chromium's paused negative-delay specification (`animation-play-state: paused !important;
+ * animation-delay: -<t>s !important;`).
+ */
+export function buildDeterministicKeyframeCss(
+  rawCss: string,
+  elapsedSeconds: number,
+  fontFaceCss = ""
+): string {
+  const delaySec = (-Math.max(0, elapsedSeconds)).toFixed(4);
+  const parts: string[] = [];
+  if (fontFaceCss) parts.push(fontFaceCss);
+  if (rawCss) parts.push(rawCss);
+  // Enforce deterministic frame-accurate pause & negative delay on any animated element
+  parts.push(
+    `.h6-graphic-root *, .h6-graphic-root { animation-play-state: paused !important; animation-delay: ${delaySec}s !important; }`
+  );
+  return parts.join("\n");
+}
+
+function buildEmbeddedFontFaceCss(graphic: GraphicIR, fontDataUris?: Record<string, string>): string {
+  if (!graphic.fontFamily || !graphic.fontSrc) return "";
+  const dataUri = graphic.fontSrc.startsWith("data:")
+    ? graphic.fontSrc
+    : fontDataUris?.[graphic.fontSrc];
+  if (!dataUri) return "";
+  const fam = escapeCssString(graphic.fontFamily);
+  return `@font-face { font-family: '${fam}'; src: url('${dataUri}'); font-display: block; }`;
+}
+
+/**
  * Builds a deterministic, sandboxed SVG + XHTML `<foreignObject>` document for an `<h6-graphic>`
  * motion-graphics layer (HyperFrames-inspired HTML/CSS/SVG motion graphics with zero untrusted JS).
- * Exposes `--h6-t`, `--h6-ease`, `--h6-in`, `--h6-out`, `--h6-time`, plus `{{count}}`, `{{progress}}`,
- * and `{{percent}}` runtime interpolation tokens.
+ * Supports CSS `@keyframes` deterministically frame-locked to `elapsedSeconds`, embedded base64
+ * `@font-face` data URIs, CSS custom properties (`--h6-t`, `--h6-ease`, `--h6-in`, `--h6-out`,
+ * `--h6-time`), and `{{count}}` / `{{progress}}` / `{{percent}}` runtime interpolation tokens.
  */
 export function buildGraphicSvgDataUrl(
   item: ActiveGraphicRenderItem,
   width: number,
-  height: number
+  height: number,
+  options: GraphicRenderOptions = {}
 ): string {
   const { graphic, progress, elapsedSeconds, durationSeconds } = item;
   const inT = easeOutCubic(elapsedSeconds / Math.min(0.45, Math.max(0.15, durationSeconds * 0.3)));
@@ -82,12 +140,21 @@ export function buildGraphicSvgDataUrl(
   const toVal = Number(graphic.props.to ?? 100);
   const unit = escapeXmlText(String(graphic.props.unit ?? ""));
   const animatedCount = Math.round(fromVal + (toVal - fromVal) * ease);
+  const familyStack = fontStack(lang, graphic.fontFamily);
 
   const s = Math.max(0.25, height / 720);
   const px = (n: number) => `${Math.max(1, Math.round(n * s))}px`;
   const slidePx = ((1 - inT) * 28 * s).toFixed(2);
   const scale = (0.94 + inT * 0.06).toFixed(4);
   const barPct = (inT * 100).toFixed(1);
+
+  const extracted = extractInlineStyles(graphic.html);
+  const combinedRawCss = [graphic.css ?? "", extracted.css].filter(Boolean).join("\n");
+  const fontFaceCss = buildEmbeddedFontFaceCss(graphic, options.fontDataUris);
+  const hasKeyframeOrFontCss = Boolean(combinedRawCss || fontFaceCss);
+  const finalStyleBlock = hasKeyframeOrFontCss
+    ? `<style>${buildDeterministicKeyframeCss(combinedRawCss, elapsedSeconds, fontFaceCss)}</style>`
+    : "";
 
   let bodyMarkup = "";
 
@@ -99,7 +166,7 @@ export function buildGraphicSvgDataUrl(
         border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent}88;
         box-shadow:0 ${px(16)} ${px(38)} rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.22);
         transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};
-        text-align:center;color:#ffffff;font-family:${fontStack(lang)};
+        text-align:center;color:#ffffff;font-family:${familyStack};
       ">
         <div style="height:${px(3)};width:${barPct}%;margin:0 auto ${px(14)};background:linear-gradient(90deg,transparent,${accent},transparent);border-radius:2px;"></div>
         ${title ? `<div style="font-size:${Math.round(height * 0.064)}px;font-weight:800;letter-spacing:0.03em;text-shadow:0 0 ${px(22)} ${accent}99;">${title}</div>` : ""}
@@ -113,7 +180,7 @@ export function buildGraphicSvgDataUrl(
         border-left:${px(5)} solid ${accent};
         box-shadow:0 ${px(10)} ${px(24)} rgba(0,0,0,0.45);
         transform:translateX(${(-Number(slidePx) * 1.4).toFixed(2)}px);opacity:${alpha.toFixed(3)};
-        font-family:${fontStack(lang)};color:#ffffff;
+        font-family:${familyStack};color:#ffffff;
       ">
         <div>
           ${title ? `<div style="font-size:${Math.round(height * 0.038)}px;font-weight:800;letter-spacing:0.02em;">${title}</div>` : ""}
@@ -127,7 +194,7 @@ export function buildGraphicSvgDataUrl(
         background:rgba(12,18,32,0.78);border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent};
         box-shadow:0 ${px(6)} ${px(20)} rgba(0,0,0,0.4), 0 0 ${px(14)} ${accent}55;
         transform:scale(${scale});opacity:${alpha.toFixed(3)};
-        font-family:${fontStack(lang)};color:#ffffff;font-size:${Math.round(height * 0.026)}px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
+        font-family:${familyStack};color:#ffffff;font-size:${Math.round(height * 0.026)}px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;
       ">
         <span style="width:${px(10)};height:${px(10)};border-radius:50%;background:${accent};box-shadow:0 0 ${px(10)} ${accent};display:inline-block;"></span>
         <span>${title || subtitle}</span>
@@ -139,7 +206,7 @@ export function buildGraphicSvgDataUrl(
         background:linear-gradient(135deg,rgba(15,23,42,0.82),rgba(15,23,42,0.58));
         border:${Math.max(1, 1.5 * s).toFixed(1)}px solid ${accent}88;text-align:center;
         transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};
-        font-family:${fontStack(lang)};color:#ffffff;
+        font-family:${familyStack};color:#ffffff;
       ">
         <div style="font-size:${Math.round(height * 0.11)}px;font-weight:900;color:${accent};font-variant-numeric:tabular-nums;text-shadow:0 0 ${px(24)} ${accent}88;">${animatedCount}${unit}</div>
         ${title ? `<div style="margin-top:${px(4)};font-size:${Math.round(height * 0.028)}px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;">${title}</div>` : ""}
@@ -150,7 +217,7 @@ export function buildGraphicSvgDataUrl(
     const ringCircum = 2 * Math.PI * 108;
     const dashOffset = (ringCircum * (1 - ease)).toFixed(2);
     bodyMarkup = `
-      <div style="position:relative;width:${hudSize}px;height:${hudSize}px;display:flex;align-items:center;justify-content:center;transform:scale(${scale});opacity:${alpha.toFixed(3)};font-family:${fontStack(lang)};">
+      <div style="position:relative;width:${hudSize}px;height:${hudSize}px;display:flex;align-items:center;justify-content:center;transform:scale(${scale});opacity:${alpha.toFixed(3)};font-family:${familyStack};">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" width="${hudSize}" height="${hudSize}" style="position:absolute;inset:0;">
           <circle cx="130" cy="130" r="108" fill="rgba(8,12,24,0.48)" stroke="${accent}44" stroke-width="6"/>
           <circle cx="130" cy="130" r="108" fill="none" stroke="${accent}" stroke-width="6" stroke-linecap="round"
@@ -162,21 +229,21 @@ export function buildGraphicSvgDataUrl(
         </div>
       </div>`;
   } else {
-    // Custom sanitized declarative HTML/CSS/SVG with runtime progress interpolation
-    const interpolated = graphic.html
+    // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes & runtime interpolation
+    const interpolated = extracted.markup
       .replace(/\{\{\s*count\s*\}\}/g, String(animatedCount))
       .replace(/\{\{\s*progress\s*\}\}/g, progress.toFixed(4))
       .replace(/\{\{\s*percent\s*\}\}/g, `${Math.round(progress * 100)}%`)
       .replace(/\{\{\s*time\s*\}\}/g, elapsedSeconds.toFixed(2));
     bodyMarkup = `
-      <div style="transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};font-family:${fontStack(lang)};">
+      <div style="transform:translateY(${slidePx}px) scale(${scale});opacity:${alpha.toFixed(3)};font-family:${familyStack};">
         ${interpolated}
       </div>`;
   }
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
   <foreignObject x="0" y="0" width="${width}" height="${height}">
-    <div xmlns="http://www.w3.org/1999/xhtml" style="
+    <div xmlns="http://www.w3.org/1999/xhtml" class="h6-graphic-root" style="
       width:${width}px;height:${height}px;box-sizing:border-box;
       display:flex;${alignmentCss(pos)}
       --h6-t:${progress.toFixed(5)};
@@ -184,7 +251,7 @@ export function buildGraphicSvgDataUrl(
       --h6-in:${inT.toFixed(5)};
       --h6-out:${outT.toFixed(5)};
       --h6-time:${elapsedSeconds.toFixed(4)};
-    ">${bodyMarkup}</div>
+    ">${finalStyleBlock}${bodyMarkup}</div>
   </foreignObject>
 </svg>`;
 
@@ -199,11 +266,12 @@ export async function drawGraphicsToCanvas2D(
   ctx: CanvasRenderingContext2D,
   graphics: readonly ActiveGraphicRenderItem[],
   width: number,
-  height: number
+  height: number,
+  options: GraphicRenderOptions = {}
 ): Promise<void> {
   if (graphics.length === 0 || typeof Image === "undefined") return;
   for (const item of graphics) {
-    const dataUrl = buildGraphicSvgDataUrl(item, width, height);
+    const dataUrl = buildGraphicSvgDataUrl(item, width, height, options);
     await new Promise<void>((resolve) => {
       const img = new Image();
       img.onload = () => {

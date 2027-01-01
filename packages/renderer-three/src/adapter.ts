@@ -26,12 +26,14 @@ import {
   computePassCacheKey,
   drawGraphicsToCanvas2D,
   drawOverlaysToCanvas2D,
+  VideoLayerSurfaceManager,
   type CompositionGuideMode,
   type RenderGraphPlan
 } from "@omega/html6-compositor";
 import type { ThemePack } from "@omega/html6-themes";
 import type { AssetResolver } from "@omega/html6-assets";
 import { applyPerFrameMaterialState, applyThemeToObject } from "./materials.js";
+import { WebGL2PostProcessor } from "./postprocess.js";
 import type {
   AovRenderMode,
   FrameCaptureResult,
@@ -39,6 +41,15 @@ import type {
   RendererCapabilities,
   RendererInitOptions
 } from "./contract.js";
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
 
 interface LoadedGltfAsset {
   gltf: GLTF;
@@ -118,6 +129,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   readonly id = "three-webgl2";
 
   private renderer: THREE.WebGLRenderer | undefined;
+  private postProcessor: WebGL2PostProcessor | undefined;
   private compositeCanvas: HTMLCanvasElement | undefined;
   private compositeCtx: CanvasRenderingContext2D | undefined;
   private crossfadeCanvas: HTMLCanvasElement | undefined;
@@ -142,6 +154,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
   private tileViewport: { fullWidth: number; fullHeight: number; x: number; y: number; width: number; height: number } | undefined;
 
   private readonly gltfLoader = new GLTFLoader();
+  private readonly videoManager = new VideoLayerSurfaceManager();
+  private readonly loadedFontDataUris: Record<string, string> = {};
   private readonly loadedAssets = new Map<string, LoadedGltfAsset>();
   private readonly loadedTextures = new Map<string, THREE.Texture>();
   private readonly loadedVisemes = new Map<string, VisemeTrack>();
@@ -162,7 +176,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     const maxTextureSize = gl ? Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) : 4096;
     return {
       backend: "webgl2",
-      name: "Three.js WebGL2 Adapter (KTX2 + Meshopt + AOVs)",
+      name: "Three.js WebGL2 Adapter (GPU Post + KTX2 + Meshopt + AOVs)",
       maxTextureSize,
       supportsFloatTextures: true,
       supportsShadows: true,
@@ -222,6 +236,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.renderer.toneMappingExposure = options.theme.lightingDefaults.exposure;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.postProcessor = new WebGL2PostProcessor(this.graphPlan.width, this.graphPlan.height);
 
     // Wire Meshopt & KTX2 compressed asset decoders (Spec §12)
     try {
@@ -628,6 +643,45 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         }
       }
 
+      // Preload declarative <h6-video> character/footage layers for deterministic frame seeking
+      for (const vid of sceneIr.videos ?? []) {
+        if (signal?.aborted) throw new DOMException("Scene load aborted", "AbortError");
+        try {
+          if (this.assetResolver) {
+            const loadedVid = await this.assetResolver.resolve(vid.src);
+            const extPath = (loadedVid.entry?.path ?? loadedVid.uri).toLowerCase();
+            const mime = extPath.endsWith(".mp4")
+              ? "video/mp4"
+              : extPath.endsWith(".mov")
+                ? "video/quicktime"
+                : "video/webm";
+            await this.videoManager.loadVideo(vid.src, loadedVid.bytes, mime);
+          } else {
+            await this.videoManager.loadVideo(vid.src);
+          }
+        } catch {
+          // Optional fallback if video asset is unavailable
+        }
+      }
+
+      // Preload embedded @font-face assets referenced by <h6-graphic font-src="...">
+      for (const gfx of sceneIr.graphics ?? []) {
+        if (gfx.fontSrc && !gfx.fontSrc.startsWith("data:") && !this.loadedFontDataUris[gfx.fontSrc] && this.assetResolver) {
+          try {
+            const loadedFont = await this.assetResolver.resolve(gfx.fontSrc);
+            const extPath = (loadedFont.entry?.path ?? loadedFont.uri).toLowerCase();
+            const mime = extPath.endsWith(".ttf")
+              ? "font/ttf"
+              : extPath.endsWith(".otf")
+                ? "font/otf"
+                : "font/woff2";
+            this.loadedFontDataUris[gfx.fontSrc] = `data:${mime};base64,${uint8ToBase64(loadedFont.bytes)}`;
+          } catch {
+            // Optional font fallback
+          }
+        }
+      }
+
       const lGroup = this.buildSceneLights(sceneIr, this.theme);
       lGroup.visible = false;
 
@@ -685,6 +739,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     if (this.renderer) {
       this.renderer.setSize(rw, rh, false);
     }
+    this.postProcessor?.resize(rw, rh);
     if (this.camera) {
       this.camera.aspect = width / height;
       this.camera.updateProjectionMatrix();
@@ -911,7 +966,7 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     this.camera.updateProjectionMatrix();
 
     this.updateDeterministicWeather(state.weather, state.seed, state.timeSeconds, pose.lookAt);
-    this.renderWithAov(this.scene, this.camera, objMap, state, ir);
+    this.renderWithAov(this.scene, this.camera, objMap, state, ir, camOv?.aperture);
 
     return {
       ...(camOv?.aperture !== undefined ? { aperture: camOv.aperture } : {}),
@@ -924,7 +979,8 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     camera: THREE.PerspectiveCamera,
     objMap: Map<string, InstantiatedSceneObject>,
     state: EvaluatedFrameState,
-    ir: SceneIR
+    ir: SceneIR,
+    aperture?: number
   ): void {
     if (!this.renderer) return;
     const isTransparent = this.transparent || Boolean(ir.film.transparent);
@@ -938,7 +994,32 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         if (this.skyDome) this.skyDome.visible = true;
       }
       scene.overrideMaterial = null;
-      this.renderer.render(scene, camera);
+      if (this.postProcessor && this.theme) {
+        const bloomEff = state.activeEffects.find((e) => e.type === "bloom");
+        const flareEff = state.activeEffects.find((e) => e.type === "god-rays" || e.type === "lens-flare");
+        const vignetteEff = state.activeEffects.find((e) => e.type === "vignette");
+        const grainEff = state.activeEffects.find((e) => e.type === "film-grain" || e.type === "grain");
+        const fps = ir.film.fps.num / ir.film.fps.den;
+        const flareT = flareEff
+          ? Math.max(0, Math.min(1, (state.sceneLocalFrame - flareEff.startFrame) / Math.max(1, flareEff.endFrame - flareEff.startFrame)))
+          : 0.5;
+        const dofAmount = aperture !== undefined && aperture <= 2.8 ? Math.max(0, (2.8 - aperture) / 1.8) : 0;
+
+        this.postProcessor.renderWithPost(this.renderer, scene, camera, {
+          bloomIntensity: bloomEff ? bloomEff.intensity : 0,
+          godRaysIntensity: flareEff ? flareEff.intensity * 0.75 : 0,
+          godRaysColor: String(flareEff?.params.color ?? "#ffd166"),
+          godRaysOrigin: [0.35 + flareT * 0.3, 0.72 + Math.sin((state.sceneLocalFrame / Math.max(1, fps)) * 1.4) * 0.04],
+          dofAmount,
+          vignetteIntensity: vignetteEff ? vignetteEff.intensity : this.theme.postDefaults.vignette,
+          grainIntensity: grainEff ? grainEff.intensity : this.theme.postDefaults.grain,
+          colorGrade: state.colorGrade,
+          frameSeed: state.seed + state.frame * 31,
+          transparent: isTransparent
+        });
+      } else {
+        this.renderer.render(scene, camera);
+      }
       return;
     }
 
@@ -1050,6 +1131,19 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
 
     let passMeta: { aperture?: number; hasCinemaSub: boolean } = { hasCinemaSub: false };
 
+    this.compositeCtx.clearRect(0, 0, this.width, this.height);
+
+    // Optional background <h6-video> plate behind 3D stage
+    if (this.aovMode === "beauty" && state.activeVideos.length > 0) {
+      await this.videoManager.drawVideosForLayer(
+        this.compositeCtx,
+        state.activeVideos,
+        "background",
+        this.width,
+        this.height
+      );
+    }
+
     if (isCrossfade && tr) {
       // TRUE dual-scene cross-dissolve: render outgoing scene + incoming scene and alpha-blend!
       const fromSc = ir.scenes.find((s) => s.id === tr.fromSceneId);
@@ -1065,7 +1159,6 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         passMeta = this.renderScenePassToGl(toState, ir);
 
         this.compositeCtx.save();
-        this.compositeCtx.clearRect(0, 0, this.width, this.height);
         this.compositeCtx.globalAlpha = 1;
         this.compositeCtx.drawImage(this.crossfadeCanvas!, 0, 0, this.width, this.height);
         this.compositeCtx.globalAlpha = Math.max(0, Math.min(1, tr.progress));
@@ -1073,25 +1166,14 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         this.compositeCtx.restore();
       } else {
         passMeta = this.renderScenePassToGl(state, ir);
-        this.compositeCtx.clearRect(0, 0, this.width, this.height);
         this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
       }
     } else {
       passMeta = this.renderScenePassToGl(state, ir);
-      this.compositeCtx.clearRect(0, 0, this.width, this.height);
       this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
     }
 
     if (this.aovMode === "beauty") {
-      // Subtle shallow-DOF edge softness when aperture <= 2.2 (dof-shallow)
-      if (!isTransparent && passMeta.aperture !== undefined && passMeta.aperture <= 2.2) {
-        this.compositeCtx.save();
-        this.compositeCtx.globalAlpha = 0.22;
-        this.compositeCtx.filter = "blur(2px)";
-        this.compositeCtx.drawImage(this.glCanvas, 0, 0, this.width, this.height);
-        this.compositeCtx.restore();
-      }
-
       let fadeAlpha = 0;
       if (tr && (tr.transition.type === "fade" || tr.transition.type === "dip-to-black")) {
         fadeAlpha = tr.fromSceneId === state.sceneId ? tr.progress : 1 - tr.progress;
@@ -1102,10 +1184,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
       const bloomEff = state.activeEffects.find((e) => e.type === "bloom");
       const grainEff = state.activeEffects.find((e) => e.type === "film-grain" || e.type === "grain");
       const guidesFromCss = (sceneIr?.styles["--h6-guides"] ?? ir.film.styles?.["--h6-guides"]) as CompositionGuideMode | undefined;
-
       const hasLetterboxEffect = state.activeEffects.some((e) => e.type === "letterbox");
 
-      drawOverlaysToCanvas2D(this.compositeCtx, {
+      const sharedOverlayOpts = {
         width: this.width,
         height: this.height,
         theme: this.theme,
@@ -1122,11 +1203,43 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
         fadeBlackAlpha: fadeAlpha,
         letterbox: passMeta.hasCinemaSub || hasLetterboxEffect,
         transparent: isTransparent,
+        skipPostPasses: Boolean(this.postProcessor),
         frameSeed: state.seed + state.frame * 31
-      });
+      };
 
+      // Pass A: Aerial VFX (fireworks, flares, shockwave rings) behind midground character video
+      drawOverlaysToCanvas2D(this.compositeCtx, { ...sharedOverlayOpts, layerPass: "pre-video" });
+
+      // Pass B: Midground <h6-video> (user's transparent/chroma-keyed character inside the 3D stage)
+      if (state.activeVideos.length > 0) {
+        await this.videoManager.drawVideosForLayer(
+          this.compositeCtx,
+          state.activeVideos,
+          "midground",
+          this.width,
+          this.height
+        );
+      }
+
+      // Pass C: Foreground confetti, letterbox, kinetic titles, subtitles, guides, transitions
+      drawOverlaysToCanvas2D(this.compositeCtx, { ...sharedOverlayOpts, layerPass: "post-video" });
+
+      // Pass D: Sandboxed HTML/CSS/SVG <h6-graphic> layers (with deterministic @keyframes & embedded @font-face)
       if (state.activeGraphics.length > 0) {
-        await drawGraphicsToCanvas2D(this.compositeCtx, state.activeGraphics, this.width, this.height);
+        await drawGraphicsToCanvas2D(this.compositeCtx, state.activeGraphics, this.width, this.height, {
+          fontDataUris: this.loadedFontDataUris
+        });
+      }
+
+      // Pass E: Foreground <h6-video> clips on top of graphics if declared
+      if (state.activeVideos.length > 0) {
+        await this.videoManager.drawVideosForLayer(
+          this.compositeCtx,
+          state.activeVideos,
+          "foreground",
+          this.width,
+          this.height
+        );
       }
     }
 
@@ -1191,6 +1304,9 @@ export class ThreeWebGL2Adapter implements RendererAdapter {
     for (const tex of this.loadedTextures.values()) tex.dispose();
     this.loadedTextures.clear();
     this.ktx2Loader?.dispose();
+    this.postProcessor?.dispose();
+    this.postProcessor = undefined;
+    this.videoManager.dispose();
     this.skyDome?.geometry.dispose();
     if (this.skyDome?.material instanceof THREE.Material) this.skyDome.material.dispose();
     this.weatherPoints?.geometry.dispose();

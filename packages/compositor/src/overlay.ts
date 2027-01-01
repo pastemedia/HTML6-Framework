@@ -26,6 +26,10 @@ export interface OverlayDrawOptions {
   fadeBlackAlpha?: number;
   letterbox?: boolean;
   transparent?: boolean;
+  /** Skip CPU color-grade/bloom/vignette/grain when already applied in WebGL2 GPU post-processing. */
+  skipPostPasses?: boolean;
+  /** Split overlay rendering around midground <h6-video> character layers. */
+  layerPass?: "all" | "pre-video" | "post-video";
   frameSeed?: number;
 }
 
@@ -533,22 +537,32 @@ export function drawOverlaysToCanvas2D(ctx: CanvasRenderingContext2D, opts: Over
   const fps = opts.fps ?? 24;
   const baseSeed = opts.sceneSeed ?? opts.frameSeed ?? 42;
   const activeEffects = opts.effects ?? [];
+  const layerPass = opts.layerPass ?? "all";
 
-  // 1. Aerial VFX passes (before color grade/letterbox so they integrate into the cinema frame)
+  // 1a. Background/aerial VFX (behind midground character <h6-video>)
+  if (layerPass === "all" || layerPass === "pre-video") {
+    for (const eff of activeEffects) {
+      if (eff.type === "fireworks") {
+        drawFireworksVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
+      } else if (eff.type === "lens-flare") {
+        drawLensFlareVfx(ctx, width, height, eff, localFrame, fps);
+      } else if (eff.type === "ring-burst") {
+        drawRingBurstVfx(ctx, width, height, eff, localFrame, fps);
+      }
+    }
+    if (layerPass === "pre-video") return;
+  }
+
+  // 1b. Foreground particle VFX (in front of midground character <h6-video>)
   for (const eff of activeEffects) {
-    if (eff.type === "fireworks") {
-      drawFireworksVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
-    } else if (eff.type === "confetti") {
+    if (eff.type === "confetti") {
       drawConfettiVfx(ctx, width, height, eff, localFrame, fps, baseSeed);
-    } else if (eff.type === "lens-flare") {
-      drawLensFlareVfx(ctx, width, height, eff, localFrame, fps);
-    } else if (eff.type === "ring-burst") {
-      drawRingBurstVfx(ctx, width, height, eff, localFrame, fps);
     }
   }
 
-  // 2-5. Full-frame color grading, bloom, vignette, and grain (skip on transparent alpha exports so background stays alpha=0)
-  if (!opts.transparent) {
+  // 2-5. Full-frame color grading, bloom, vignette, and grain
+  // Skipped on transparent alpha exports (preserves alpha=0) OR when already applied on GPU in WebGL2 post-processing
+  if (!opts.transparent && !opts.skipPostPasses) {
     // 2. Color grading pass
     if (opts.colorGrade && opts.colorGrade !== "none") {
       applyColorGradeOverlay(ctx, width, height, opts.colorGrade);

@@ -155,6 +155,12 @@ function mimeForPath(filePath: string): string {
     case ".wav": return "audio/wav";
     case ".png": return "image/png";
     case ".webp": return "image/webp";
+    case ".webm": return "video/webm";
+    case ".mp4": return "video/mp4";
+    case ".mov": return "video/quicktime";
+    case ".woff2": return "font/woff2";
+    case ".ttf": return "font/ttf";
+    case ".otf": return "font/otf";
     default: return "application/octet-stream";
   }
 }

@@ -75,6 +75,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       "h6-light",
       "h6-timeline",
       "h6-graphic",
+      "h6-video",
       "h6-effect",
       "h6-subtitle",
       "h6-include",
@@ -96,7 +97,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "structure",
     description: "Logical spatial or overlay layer group (sky, matte, world, effects, overlay).",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-graphic", "h6-subtitle", "h6-include"],
+    allowedChildren: ["h6-world", "h6-prop", "h6-matte", "h6-actor", "h6-effect", "h6-graphic", "h6-video", "h6-subtitle", "h6-include"],
     attributes: {
       ...COMMON_ATTRS,
       kind: {
@@ -215,7 +216,7 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
     category: "timeline",
     description: "Deterministic container for scene shots, actions, keyframes, dialogue, and audio tracks.",
     allowedParents: ["h6-scene"],
-    allowedChildren: ["h6-shot", "h6-action", "h6-keyframe", "h6-dialogue", "h6-music", "h6-sound", "h6-effect"],
+    allowedChildren: ["h6-shot", "h6-action", "h6-keyframe", "h6-dialogue", "h6-music", "h6-sound", "h6-effect", "h6-graphic", "h6-video"],
     attributes: {
       ...COMMON_ATTRS
     }
@@ -415,7 +416,36 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
       unit: { type: "string", description: "Optional suffix/unit for stat-counter (e.g. %, +, K)." },
       lang: { type: "string", default: "en", description: "Language/script hint." },
       position: { type: "enum", values: ["center", "top", "bottom", "top-left", "top-right", "bottom-left", "bottom-right"], default: "center", description: "Placement inside the 80% title-safe area." },
+      "font-family": { type: "string", description: "Optional custom font family name for @font-face or typography." },
+      "font-src": { type: "asset-uri", description: "Optional local/locked font asset (woff2/ttf/otf) embedded as a base64 @font-face data URI." },
       opacity: { type: "number", default: 1, description: "Master opacity [0..1]." }
+    }
+  },
+  {
+    tag: "h6-video",
+    category: "overlay",
+    description: "Declarative character or footage compositing layer supporting transparent VP9/ProRes alpha and green/blue-screen chroma-keying.",
+    allowedParents: ["h6-layer", "h6-scene", "h6-timeline"],
+    allowedChildren: [],
+    attributes: {
+      ...COMMON_ATTRS,
+      src: { type: "asset-uri", required: true, description: "Local or locked video asset URI (e.g. asset:character@1 or clips/character.webm)." },
+      start: { type: "duration", default: "0s", description: "Start time in scene." },
+      end: { type: "duration", description: "End time in scene (defaults to scene duration)." },
+      "trim-start": { type: "duration", default: "0s", description: "Source video trim offset." },
+      loop: { type: "boolean", default: false, description: "Loop video clip if shorter than [start, end)." },
+      "playback-rate": { type: "number", default: 1, description: "Deterministic playback speed multiplier." },
+      layer: { type: "enum", values: ["background", "midground", "foreground"], default: "midground", description: "Compositing depth slot relative to 3D stage and foreground VFX/graphics." },
+      fit: { type: "enum", values: ["contain", "cover", "fill"], default: "contain", description: "Aspect-ratio fit mode inside the frame." },
+      x: { type: "number", default: 0.5, description: "Normalized horizontal center [0..1]." },
+      y: { type: "number", default: 0.5, description: "Normalized vertical center [0..1]." },
+      scale: { type: "number", default: 1, description: "Uniform scale multiplier." },
+      opacity: { type: "number", default: 1, description: "Master opacity [0..1]." },
+      alpha: { type: "boolean", default: true, description: "Preserve source alpha channel (for VP9 alpha WebM / ProRes 4444)." },
+      "chroma-key": { type: "string", description: "Optional chroma-key hex color to key out (e.g. #00ff00 for green screen)." },
+      "chroma-similarity": { type: "number", default: 0.34, description: "Chroma-key color distance threshold [0..1]." },
+      "chroma-smoothness": { type: "number", default: 0.12, description: "Chroma-key edge feathering width [0..1]." },
+      "chroma-spill": { type: "number", default: 0.35, description: "Green/blue spill suppression strength [0..1]." }
     }
   },
   {

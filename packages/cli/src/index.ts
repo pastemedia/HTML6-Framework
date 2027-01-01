@@ -166,6 +166,18 @@ function mimeForPath(filePath: string): string {
       return "image/jpeg";
     case ".webp":
       return "image/webp";
+    case ".webm":
+      return "video/webm";
+    case ".mp4":
+      return "video/mp4";
+    case ".mov":
+      return "video/quicktime";
+    case ".woff2":
+      return "font/woff2";
+    case ".ttf":
+      return "font/ttf";
+    case ".otf":
+      return "font/otf";
     case ".css":
       return "text/css; charset=utf-8";
     default:

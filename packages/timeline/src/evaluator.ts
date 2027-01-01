@@ -17,6 +17,7 @@ import {
   type TransformIR,
   type TransitionIR,
   type Vec3,
+  type VideoLayerIR,
   type WeatherType
 } from "@omega/html6-ir";
 import { computeBlendWeight, easeValue, lerp, lerpVec3 } from "./interpolation.js";
@@ -82,6 +83,14 @@ export interface ActiveGraphicState {
   durationSeconds: number;
 }
 
+export interface ActiveVideoState {
+  video: VideoLayerIR;
+  mediaTimeSeconds: number;
+  progress: number; // [0..1]
+  elapsedSeconds: number;
+  durationSeconds: number;
+}
+
 export interface EvaluatedFrameState {
   frame: number;
   timeSeconds: number;
@@ -97,6 +106,7 @@ export interface EvaluatedFrameState {
   activeSubtitles: ActiveSubtitleState[];
   activeEffects: EffectIR[];
   activeGraphics: ActiveGraphicState[];
+  activeVideos: ActiveVideoState[];
   weather: WeatherType;
   colorGrade: ColorGradePreset;
   fogDensity?: number;
@@ -441,6 +451,22 @@ export function evaluateSceneAtLocalFrame(
       };
     });
 
+  const activeVideos: ActiveVideoState[] = (scene.videos ?? [])
+    .filter((v) => isFrameInRange(sceneLocalFrame, v.startFrame, v.endFrame))
+    .map((v) => {
+      const span = Math.max(1, v.endFrame - v.startFrame);
+      const local = sceneLocalFrame - v.startFrame;
+      const elapsedSeconds = frameToSeconds(local, fps);
+      const mediaTimeSeconds = Math.max(0, v.trimStartSeconds + elapsedSeconds * v.playbackRate);
+      return {
+        video: v,
+        mediaTimeSeconds,
+        progress: span <= 1 ? 0 : local / (span - 1),
+        elapsedSeconds,
+        durationSeconds: frameToSeconds(span, fps)
+      };
+    });
+
   const fogRaw = scene.styles["--h6-fog-density"] ?? ir.film.styles?.["--h6-fog-density"];
   const fogDensity = fogRaw !== undefined ? Number(fogRaw) : undefined;
 
@@ -459,6 +485,7 @@ export function evaluateSceneAtLocalFrame(
     activeSubtitles,
     activeEffects,
     activeGraphics,
+    activeVideos,
     weather: scene.weather ?? "clear",
     colorGrade: scene.colorGrade ?? "none",
     ...(fogDensity !== undefined && Number.isFinite(fogDensity) ? { fogDensity } : {}),

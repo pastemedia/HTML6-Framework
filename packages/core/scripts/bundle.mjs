@@ -17,6 +17,19 @@ fs.writeFileSync(path.join(distDir, "html6.css"), fullCss);
 fs.writeFileSync(path.join(distDir, "html6.min.css"), minCss);
 fs.writeFileSync(path.join(distDir, "html6-prefixed.min.css"), prefixedCss);
 
+// Redirect parse5-based Node parser to native browser DOMParser in browser bundles (~80 KB gzip savings)
+const browserParserPlugin = {
+  name: "html6-browser-parser",
+  setup(build) {
+    build.onResolve({ filter: /^\.\/parser\.js$/ }, (args) => {
+      if (args.importer.includes("packages/compiler/dist") || args.importer.includes("packages\\compiler\\dist")) {
+        return { path: path.resolve(path.dirname(args.importer), "parser.browser.js") };
+      }
+      return null;
+    });
+  }
+};
+
 // 2. Build core-only browser bundle (excludes Three.js renderer for ≤ 150KB gzip budget check)
 await esbuild.build({
   entryPoints: [path.join(pkgRoot, "dist", "index.js")],
@@ -26,7 +39,8 @@ await esbuild.build({
   format: "esm",
   platform: "browser",
   target: ["es2022"],
-  external: ["three", "three/*"]
+  external: ["three", "three/*"],
+  plugins: [browserParserPlugin]
 });
 
 // 3. Build complete standalone browser runtime bundle (includes Three.js WebGL2 adapter)
@@ -37,7 +51,8 @@ await esbuild.build({
   minify: true,
   format: "esm",
   platform: "browser",
-  target: ["es2022"]
+  target: ["es2022"],
+  plugins: [browserParserPlugin]
 });
 
 console.log("Built html6.css, html6.min.css, html6-core.min.js, and html6.min.js");

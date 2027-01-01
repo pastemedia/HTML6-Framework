@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>New Year 2027 — Drop-In Character Compositing Template (Omega HTML6)</title>
+</head>
+<body>
+<!-- Independent framework: Omega HTML6 (@omega/html6) — not a browser standard.
+     Drop your own character video (transparent VP9 alpha WebM OR green-screen MP4) into <h6-video>.
+     Midground placement puts your character IN FRONT of the 3D plaza & sky fireworks,
+     and BEHIND falling foreground confetti + GPU bloom + <h6-graphic> titles! -->
+<h6-film id="new-year-2027-character-stage" fps="24" width="1280" height="720" seed="2027" class="theme-anime quality-high">
+  <h6-var name="year" value="2027"></h6-var>
+  <h6-var name="accent" value="#ffd166"></h6-var>
+  <h6-var name="characterClip" value="clips/my-character-greenscreen.webm"></h6-var>
+
+  <h6-scene id="celebration-stage" duration="4.0s" weather="dust" grade="vibrant">
+    <h6-layer kind="world">
+      <h6-matte id="sky-bg" src="asset:sky-matte@1" depth="-18" width="36" height="20" parallax="0.24"></h6-matte>
+      <h6-world id="plaza-bg" src="asset:village@1"></h6-world>
+      <h6-prop id="crate-l" src="asset:crate@1" position="-2.4 0 0.4" rotation="0 24 0"></h6-prop>
+      <h6-prop id="crate-r" src="asset:crate@1" position="2.4 0 -0.3" rotation="0 -28 0"></h6-prop>
+    </h6-layer>
+    <h6-light id="stage-key" intensity="1.65" class="light-golden-hour shadow-soft"></h6-light>
+    <h6-camera id="stage-cam" position="0 1.8 5.4" look-at="0 1.6 -2.0" class="lens-35"></h6-camera>
+    <h6-timeline>
+      <h6-shot id="shot-main" camera="stage-cam" start="0s" end="4.0s" class="move-dolly-in"></h6-shot>
+
+      <!-- GPU WebGL2 bloom + volumetric god-rays + aerial fireworks (behind character) -->
+      <h6-effect id="fx-bloom" type="bloom" start="0s" end="4.0s" intensity="0.65"></h6-effect>
+      <h6-effect id="fx-rays" type="god-rays" start="0s" end="4.0s" intensity="0.85" color="{{accent}}"></h6-effect>
+      <h6-effect id="fx-fw" type="fireworks" start="0s" end="4.0s" intensity="1.45"></h6-effect>
+
+      <!-- YOUR CHARACTER LAYER: remove chroma-key="#00ff00" if your video already has VP9 alpha -->
+      <h6-video id="user-character" src="{{characterClip}}" start="0s" end="4.0s"
+        layer="midground" fit="contain" x="0.5" y="0.56" scale="0.86"
+        chroma-key="#00ff00" chroma-similarity="0.34" chroma-smoothness="0.12" chroma-spill="0.35"></h6-video>
+
+      <!-- Foreground confetti falls IN FRONT of your character -->
+      <h6-effect id="fx-confetti" type="confetti" start="0s" end="4.0s" intensity="1.2"></h6-effect>
+
+      <!-- Sandboxed CSS @keyframes kinetic header floating above your character -->
+      <h6-graphic id="kf-banner" preset="custom" start="0.1s" end="3.9s" position="top">
+        <style>
+          @keyframes glowSlide {
+            0% { transform: translateY(-18px) scale(0.95); opacity: 0; }
+            20% { transform: translateY(0px) scale(1); opacity: 1; }
+            100% { transform: translateY(0px) scale(1.03); opacity: 1; }
+          }
+          .ny-pill {
+            animation: glowSlide 2.0s ease-out both;
+            padding: 16px 38px;
+            border-radius: 16px;
+            background: linear-gradient(135deg, rgba(15,23,42,0.78), rgba(15,23,42,0.52));
+            border: 1.5px solid #ffd166aa;
+            color: #ffffff;
+            text-align: center;
+          }
+        </style>
+        <div class="ny-pill">
+          <div style="font-size:44px;font-weight:900;letter-spacing:0.04em;">HAPPY NEW YEAR {{year}}</div>
+          <div style="font-size:20px;font-weight:700;color:#ffd166;margin-top:4px;">LIVE CHARACTER + 3D VFX COMPOSITE</div>
+        </div>
+      </h6-graphic>
+
+      <h6-sound id="sfx-main" src="asset:sfx-midnight-reveal@1" start="0s" end="3.5s" bus="effects" gain="0"></h6-sound>
+    </h6-timeline>
+  </h6-scene>
+</h6-film>
+</body>
+</html>

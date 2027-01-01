@@ -110,6 +110,8 @@ export function parseHtml6Document(html: string, file?: string): ParsedDocument 
         inline: !src && extractText(node).trim().length > 0,
         location: toLocation(node, file)
       });
+    } else if (tag === "h6-graphic") {
+      return; // Keep scoped <style> blocks inside <h6-graphic> local to the SVG foreignObject
     } else if (tag === "h6-film" && !film) {
       film = convertElement(node, file);
     }

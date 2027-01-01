@@ -81,7 +81,7 @@ export interface TransformIR {
 
 export interface AssetReferenceIR {
   uri: string;
-  kind: "model" | "actor" | "audio" | "matte" | "texture" | "visemes";
+  kind: "model" | "actor" | "audio" | "matte" | "texture" | "visemes" | "video" | "font";
   usedBy: string[];
 }
 
@@ -280,7 +280,35 @@ export interface GraphicIR {
   preset: string;
   html: string;
   css?: string;
+  fontFamily?: string;
+  fontSrc?: string;
   props: Record<string, string | number | boolean>;
+  styles: ResolvedStyles;
+  location?: SourceLocation;
+}
+
+export type VideoCompositeLayer = "background" | "midground" | "foreground";
+export type VideoFitMode = "contain" | "cover" | "fill";
+
+export interface VideoLayerIR {
+  id: string;
+  src: string;
+  startFrame: number;
+  endFrame: number;
+  trimStartSeconds: number;
+  loop: boolean;
+  playbackRate: number;
+  layer: VideoCompositeLayer;
+  fit: VideoFitMode;
+  x: number;
+  y: number;
+  scale: number;
+  opacity: number;
+  alpha: boolean;
+  chromaKey?: string;
+  chromaSimilarity?: number;
+  chromaSmoothness?: number;
+  chromaSpill?: number;
   styles: ResolvedStyles;
   location?: SourceLocation;
 }
@@ -323,6 +351,7 @@ export interface SceneNodeIR {
   timeline: SceneTimelineIR;
   effects: EffectIR[];
   graphics?: GraphicIR[];
+  videos?: VideoLayerIR[];
   subtitles: SubtitleIR[];
   weather?: WeatherType;
   colorGrade?: ColorGradePreset;

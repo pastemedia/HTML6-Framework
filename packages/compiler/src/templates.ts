@@ -203,18 +203,40 @@ export function expandHtml6Templates(
 }
 
 /**
+ * Sanitizes declarative CSS inside <h6-graphic> <style> blocks or css attributes.
+ * Supports @keyframes and embedded base64 @font-face data URIs while blocking
+ * @import, expression(), behavior:, javascript:, and remote http(s):// URLs in offline mode.
+ */
+export function sanitizeGraphicCss(rawCss: string, offline = true): string {
+  let css = rawCss;
+  css = css.replace(/@import\b[^;]*;?/gi, "");
+  css = css.replace(/expression\s*\([^)]*\)/gi, "none");
+  css = css.replace(/behavior\s*:[^;]*;?/gi, "");
+  css = css.replace(/javascript\s*:/gi, "blocked:");
+  if (offline) {
+    css = css.replace(/url\(\s*['"]?\s*https?:\/\/[^)]+\)/gi, "none");
+  }
+  return css.trim();
+}
+
+/**
  * Sanitizes declarative HTML/CSS/SVG motion-graphics markup inside <h6-graphic>.
- * Strips scripts, frames, embedded plugins, inline event handlers, javascript: URLs,
+ * Preserves sanitized <style> blocks (for @keyframes and base64 @font-face) while
+ * stripping scripts, frames, embedded plugins, inline event handlers, javascript: URLs,
  * and remote http(s):// URLs in offline mode.
  */
 export function sanitizeGraphicMarkup(rawHtml: string, offline = true): string {
   let out = rawHtml;
   out = out.replace(/<(script|iframe|object|embed|applet|link|meta|base)\b[^>]*>[\s\S]*?<\/\1>/gi, "");
   out = out.replace(/<(script|iframe|object|embed|applet|link|meta|base)\b[^>]*\/?>/gi, "");
+  out = out.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_full, cssBody: string) => {
+    const cleanCss = sanitizeGraphicCss(cssBody, offline);
+    return cleanCss ? `<style>${cleanCss}</style>` : "";
+  });
   out = out.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
   out = out.replace(/javascript\s*:/gi, "blocked:");
   if (offline) {
-    out = out.replace(/url\(\s*['"]?https?:\/\/[^)]+\)/gi, "none");
+    out = out.replace(/url\(\s*['"]?\s*https?:\/\/[^)]+\)/gi, "none");
     out = out.replace(/\b(?:src|href|xlink:href)\s*=\s*(?:"https?:\/\/[^"]*"|'https?:\/\/[^']*')/gi, "");
   }
   return out.trim();

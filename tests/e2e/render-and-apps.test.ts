@@ -467,5 +467,104 @@ describe("E2E Headless WebGL2 Rendering, 240-Frame MP4 Export & Playground", () 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it("composites green-screen <h6-video> character footage between 3D GPU-post stage and foreground <h6-graphic> @keyframes", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "html6-e2e-video-key-"));
+    const clipRel = "char-greenscreen.webm";
+    const clipAbs = path.join(tmpDir, clipRel);
+    const filmAbs = path.join(tmpDir, "film.html");
+    const framesDir = path.join(tmpDir, "frames");
+
+    try {
+      // Generate a real 1s green-screen (#00ff00) video with a centered magenta character rectangle via FFmpeg
+      const { execFileSync } = await import("node:child_process");
+      execFileSync("ffmpeg", [
+        "-y", "-loglevel", "error",
+        "-f", "lavfi",
+        "-i", "color=c=0x00ff00:s=320x180:d=1:r=24",
+        "-vf", "drawbox=x=120:y=40:w=80:h=120:color=0xff22aa@1.0:t=fill",
+        "-c:v", "libvpx-vp9",
+        "-pix_fmt", "yuv420p",
+        clipAbs
+      ]);
+
+      const filmHtml = `<!doctype html><html><body>
+        <h6-film id="char-comp-e2e" fps="24" width="320" height="180" seed="7" class="theme-anime">
+          <h6-scene id="s1" duration="1s" grade="warm">
+            <h6-light id="l1" intensity="1.4" class="light-golden-hour"></h6-light>
+            <h6-camera id="c1" position="0 1.5 5" look-at="0 1 0"></h6-camera>
+            <h6-timeline>
+              <h6-shot id="sh1" camera="c1" start="0s" end="1s"></h6-shot>
+              <h6-effect id="ef-bloom" type="bloom" start="0s" end="1s" intensity="0.6"></h6-effect>
+              <h6-effect id="ef-rays" type="god-rays" start="0s" end="1s" intensity="0.7" color="#ffd166"></h6-effect>
+              <h6-video id="v-char" src="${clipRel}" start="0s" end="1s" layer="midground" fit="fill"
+                chroma-key="#00ff00" chroma-similarity="0.35" chroma-smoothness="0.10" chroma-spill="0.35"></h6-video>
+              <h6-graphic id="g-kf" preset="custom" start="0s" end="1s" position="top">
+                <style>
+                  @keyframes kfPop { 0% { opacity: 0.2; } 100% { opacity: 1; } }
+                  .tag { animation: kfPop 0.5s linear both; background: #111827; color: #ffd166; padding: 4px 10px; font-weight: 800; font-size: 14px; }
+                </style>
+                <div class="tag">LIVE KEYED</div>
+              </h6-graphic>
+            </h6-timeline>
+          </h6-scene>
+        </h6-film>
+      </body></html>`;
+      fs.writeFileSync(filmAbs, filmHtml);
+
+      const res = await exportFilmHeadless({
+        filmHtmlPath: filmAbs,
+        format: "png",
+        outputPath: framesDir,
+        startFrame: 6,
+        endFrame: 9,
+        includeAudio: false
+      });
+      expect(res.framesRendered).toBe(3);
+
+      const samplePng = fs.readFileSync(path.join(framesDir, "frame_000007.png"));
+      const browser = await chromium.launch({
+        executablePath: resolveChromeExecutable(),
+        headless: true,
+        args: ["--no-sandbox"]
+      });
+      try {
+        const page = await browser.newPage();
+        const dataUrl = `data:image/png;base64,${samplePng.toString("base64")}`;
+        const sampled = await page.evaluate(async (src) => {
+          const img = new Image();
+          await new Promise<void>((resolve, reject) => {
+            img.onload = () => resolve();
+            img.onerror = reject;
+            img.src = src;
+          });
+          const c = document.createElement("canvas");
+          c.width = img.width;
+          c.height = img.height;
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(img, 0, 0);
+          const getPx = (x: number, y: number) => Array.from(ctx.getImageData(x, y, 1, 1).data);
+          return {
+            // Left side (x=20, y=100) was #00ff00 green screen -> must be keyed out (NOT bright pure green!)
+            leftBg: getPx(20, 100),
+            // Center (x=160, y=100) was magenta character silhouette -> strong R & B, low G
+            centerChar: getPx(160, 100)
+          };
+        }, dataUrl);
+
+        // Green screen keyed out: G channel on left background should NOT be pure green screen (0,255,0)
+        expect(sampled.leftBg[1]! - sampled.leftBg[0]!).toBeLessThan(80);
+        // Magenta character composited cleanly in center
+        expect(sampled.centerChar[0]!).toBeGreaterThan(170);
+        expect(sampled.centerChar[2]!).toBeGreaterThan(110);
+        expect(sampled.centerChar[1]!).toBeLessThan(120);
+      } finally {
+        await browser.close();
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
+
 

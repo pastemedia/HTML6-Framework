@@ -39,6 +39,9 @@ import {
   type TransitionIR,
   type TransitionType,
   type Vec3,
+  type VideoCompositeLayer,
+  type VideoFitMode,
+  type VideoLayerIR,
   type WeatherType,
   type WorldNodeIR
 } from "@omega/html6-ir";
@@ -474,6 +477,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
     const audio: AudioClipIR[] = [];
     const effects: EffectIR[] = [];
     const graphics: GraphicIR[] = [];
+    const videos: VideoLayerIR[] = [];
     const subtitles: SubtitleIR[] = [];
 
     const compileGraphicNode = (
@@ -493,6 +497,11 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       if (node.attrs.lang) props.lang = node.attrs.lang.trim();
       if (node.attrs.position) props.position = node.attrs.position.trim();
       if (node.attrs.opacity !== undefined) props.opacity = Number(node.attrs.opacity);
+      const fontFamily = node.attrs["font-family"]?.trim();
+      const fontSrc = node.attrs["font-src"]?.trim();
+      if (fontSrc && !fontSrc.startsWith("data:")) {
+        recordAsset(fontSrc, "font", graphicId, node.location);
+      }
       const safeHtml = sanitizeGraphicMarkup(node.innerHtml ?? node.text ?? "", offline);
       graphics.push({
         id: graphicId,
@@ -500,7 +509,47 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         endFrame: Math.max(gStart + 1, gEnd),
         preset: (node.attrs.preset ?? "custom").trim(),
         html: safeHtml,
+        ...(fontFamily ? { fontFamily } : {}),
+        ...(fontSrc ? { fontSrc } : {}),
         props,
+        styles: cascadeStyles,
+        location: node.location
+      });
+    };
+
+    const compileVideoNode = (
+      node: ParsedElementNode,
+      videoId: string,
+      cascadeStyles: ResolvedStyles
+    ) => {
+      const src = node.attrs.src?.trim() ?? "";
+      recordAsset(src, "video", videoId, node.location);
+      const vStart = parseSafeFrames(node.attrs.start ?? "0s", fps, diagnostics, node.location);
+      const vEnd = node.attrs.end ? parseSafeFrames(node.attrs.end, fps, diagnostics, node.location) : durationFrames;
+      const trimFrames = node.attrs["trim-start"]
+        ? parseSafeFrames(node.attrs["trim-start"], fps, diagnostics, node.location)
+        : 0;
+      const trimStartSeconds = (trimFrames * fps.den) / fps.num;
+      const chromaKey = node.attrs["chroma-key"]?.trim();
+      videos.push({
+        id: videoId,
+        src,
+        startFrame: vStart,
+        endFrame: Math.max(vStart + 1, vEnd),
+        trimStartSeconds,
+        loop: parseBool(node.attrs.loop, false),
+        playbackRate: Math.max(0.05, Number(node.attrs["playback-rate"] ?? 1)),
+        layer: ((node.attrs.layer ?? "midground").trim() as VideoCompositeLayer),
+        fit: ((node.attrs.fit ?? "contain").trim() as VideoFitMode),
+        x: Number(node.attrs.x ?? 0.5),
+        y: Number(node.attrs.y ?? 0.5),
+        scale: Math.max(0.01, Number(node.attrs.scale ?? 1)),
+        opacity: Math.max(0, Math.min(1, Number(node.attrs.opacity ?? 1))),
+        alpha: parseBool(node.attrs.alpha, true),
+        ...(chromaKey ? { chromaKey } : {}),
+        ...(node.attrs["chroma-similarity"] !== undefined ? { chromaSimilarity: Number(node.attrs["chroma-similarity"]) } : {}),
+        ...(node.attrs["chroma-smoothness"] !== undefined ? { chromaSmoothness: Number(node.attrs["chroma-smoothness"]) } : {}),
+        ...(node.attrs["chroma-spill"] !== undefined ? { chromaSpill: Number(node.attrs["chroma-spill"]) } : {}),
         styles: cascadeStyles,
         location: node.location
       });
@@ -641,6 +690,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         });
       } else if (node.tag === "h6-graphic") {
         compileGraphicNode(node, itemId, cascade.styles);
+      } else if (node.tag === "h6-video") {
+        compileVideoNode(node, itemId, cascade.styles);
       }
     };
 
@@ -653,7 +704,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       return existing;
     };
 
-    // Pass 1: layers, stage items, cameras, lights, standalone effects/graphics/subtitles
+    // Pass 1: layers, stage items, cameras, lights, standalone effects/graphics/videos/subtitles
     const timelines: ParsedElementNode[] = [];
     for (const sc of child.children) {
       if (sc.tag === "h6-timeline") {
@@ -700,7 +751,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
-      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect" || sc.tag === "h6-graphic") {
+      if (sc.tag === "h6-subtitle" || sc.tag === "h6-effect" || sc.tag === "h6-graphic" || sc.tag === "h6-video") {
         parseStageNode(sc, ensureImplicitWorldLayer(), sceneAncestors, sceneCascade.styles);
         continue;
       }
@@ -1047,6 +1098,8 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
           });
         } else if (entry.tag === "h6-graphic") {
           compileGraphicNode(entry, entryId, cascade.styles);
+        } else if (entry.tag === "h6-video") {
+          compileVideoNode(entry, entryId, cascade.styles);
         }
       }
     }
@@ -1071,6 +1124,7 @@ export function compileDocument(doc: ParsedDocument, options: CompileOptions = {
       },
       effects,
       ...(graphics.length > 0 ? { graphics } : {}),
+      ...(videos.length > 0 ? { videos } : {}),
       subtitles,
       ...(weather && weather !== "clear" ? { weather } : {}),
       ...(colorGrade && colorGrade !== "none" ? { colorGrade } : {}),
