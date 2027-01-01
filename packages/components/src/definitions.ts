@@ -486,10 +486,11 @@ export const BUILTIN_COMPONENTS: readonly ComponentDefinition[] = [
           "step-flow",
           "mascot",
           "map-route",
-          "glass-sheet"
+          "glass-sheet",
+          "chat-thread"
         ],
         default: "custom",
-        description: "Built-in motion graphics, kinetic typography, 2D explainer, or Apple-style UI/Maps preset, or custom HTML/SVG."
+        description: "Built-in motion graphics, kinetic typography, 2D explainer, Apple-style UI/Maps, or chat-thread preset, or custom HTML/SVG."
       },
       title: { type: "string", description: "Primary title text for built-in presets (separate items/beats with '|')." },
       subtitle: { type: "string", description: "Secondary subtitle/label for built-in presets (separate card labels with '|')." },

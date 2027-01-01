@@ -968,6 +968,160 @@ export function buildGraphicSvgDataUrl(
           </div>
         </div>
       </div>`;
+  } else if (graphic.preset === "chat-thread") {
+    // iMessage / WhatsApp / DM style chat story animation with spring bubble pop-ins,
+    // animated typing indicator (•••), automatic smooth scroll, and Seen read receipt
+    const rawTitle = String(graphic.props.title ?? "");
+    const rawEntries = rawTitle
+      .split("|")
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const fallbackEntries = [
+      "them: Hey, are you ready?",
+      "me: Just wrapping up!",
+      "them: See you in 5"
+    ];
+    const parsed = (rawEntries.length > 0 ? rawEntries : fallbackEntries).map((entry, idx) => {
+      const m = /^(me|you|out|them|in)\s*:\s*(.*)$/i.exec(entry);
+      if (m) {
+        const prefix = m[1]!.toLowerCase();
+        const sender = prefix === "me" || prefix === "you" || prefix === "out" ? "me" : "them";
+        return { sender, text: m[2]!.trim() || entry };
+      }
+      return { sender: idx % 2 === 0 ? "them" : "me", text: entry };
+    });
+
+    const contactName = subtitle || "Alex";
+    const initial = escapeXmlText((contactName.trim()[0] ?? "A").toUpperCase());
+    const bgCol = String(graphic.props.bg ?? "#0b1120");
+    const isLightBg = /^#(?:f|e|d)/i.test(bgCol) || bgCol === "#ffffff";
+    const fgCol = String(graphic.props.color ?? (isLightBg ? "#0f172a" : "#f8fafc"));
+    const inBubbleBg = isLightBg ? "#e2e8f0" : "#1e293b";
+    const inBubbleFg = isLightBg ? "#0f172a" : "#f8fafc";
+    const masterOp = Math.max(0, Math.min(1, Number(graphic.props.opacity ?? 1)));
+    const stepSec = Math.max(0.28, Number(graphic.props.stagger ?? 0.75));
+    const typingLead = Math.min(0.42, stepSec * 0.55);
+
+    const cardW = Math.round(Math.min(width * 0.88, height * 0.62, 620 * s));
+    const cardH = Math.round(Math.min(height * 0.84, 960 * s));
+    const headerH = Math.max(48, Math.round(cardH * 0.1));
+    const footerH = Math.max(44, Math.round(cardH * 0.085));
+    const viewportH = Math.max(120, cardH - headerH - footerH);
+
+    // Count messages revealed at elapsedSeconds and check whether an incoming typing indicator is active
+    let lastVisibleIdx = -1;
+    let showTyping = false;
+    for (let i = 0; i < parsed.length; i++) {
+      const msgTime = (i + 1) * stepSec;
+      if (elapsedSeconds >= msgTime) {
+        lastVisibleIdx = i;
+      } else if (parsed[i]!.sender === "them" && elapsedSeconds >= msgTime - typingLead) {
+        showTyping = true;
+      }
+    }
+
+    const estBubbleStep = Math.max(54, Math.round(viewportH * 0.165));
+    const totalItemsVisible = lastVisibleIdx + 1 + (showTyping ? 1 : 0);
+    const overflowPx = Math.max(0, totalItemsVisible * estBubbleStep - (viewportH - Math.round(32 * s)));
+    const prevOverflow = Math.max(0, Math.max(0, totalItemsVisible - 1) * estBubbleStep - (viewportH - Math.round(32 * s)));
+    const scrollTriggerIdx = lastVisibleIdx >= 0 ? lastVisibleIdx : 0;
+    const scrollSince = Math.max(0, elapsedSeconds - (scrollTriggerIdx + 1) * stepSec);
+    const scrollEase = easeOutCubic(Math.min(1, scrollSince / 0.28));
+    const scrollY = (prevOverflow + (overflowPx - prevOverflow) * scrollEase).toFixed(1);
+
+    const bubbleFont = Math.max(13, Math.round(cardW * 0.044));
+    const bubblesHtml = parsed
+      .map((msg, idx) => {
+        const msgTime = (idx + 1) * stepSec;
+        if (elapsedSeconds < msgTime) return "";
+        const localT = Math.max(0, Math.min(1, (elapsedSeconds - msgTime) / 0.28));
+        const pop = easeOutBack(localT);
+        const yOff = ((1 - pop) * 20 * s).toFixed(2);
+        const isMe = msg.sender === "me";
+        const isLastOut = isMe && idx === lastVisibleIdx;
+        const align = isMe ? "flex-end" : "flex-start";
+        const radius = isMe
+          ? `${px(18)} ${px(18)} ${px(5)} ${px(18)}`
+          : `${px(18)} ${px(18)} ${px(18)} ${px(5)}`;
+        return `<div style="display:flex;flex-direction:column;align-items:${align};transform:translateY(${yOff}px) scale(${(0.86 + pop * 0.14).toFixed(4)});transform-origin:${isMe ? "right bottom" : "left bottom"};opacity:${Math.min(1, localT * 1.8).toFixed(3)};">
+          <div style="
+            max-width:78%;padding:${px(11)} ${px(16)};border-radius:${radius};
+            background:${isMe ? accent : inBubbleBg};color:${isMe ? "#ffffff" : inBubbleFg};
+            font-size:${bubbleFont}px;font-weight:500;line-height:1.32;
+            box-shadow:0 ${px(4)} ${px(12)} rgba(0,0,0,0.18);
+          ">${escapeXmlText(msg.text)}</div>
+          ${isLastOut ? `<div style="margin-top:${px(3)};margin-right:${px(4)};font-size:${Math.max(9, Math.round(bubbleFont * 0.62))}px;font-weight:600;color:rgba(148,163,184,0.88);letter-spacing:0.02em;">Seen ✓✓</div>` : ""}
+        </div>`;
+      })
+      .join("");
+
+    const typingHtml = showTyping
+      ? (() => {
+          const d1 = (0.35 + 0.65 * Math.abs(Math.sin(elapsedSeconds * 8.5))).toFixed(2);
+          const d2 = (0.35 + 0.65 * Math.abs(Math.sin(elapsedSeconds * 8.5 + 0.9))).toFixed(2);
+          const d3 = (0.35 + 0.65 * Math.abs(Math.sin(elapsedSeconds * 8.5 + 1.8))).toFixed(2);
+          const dotSz = Math.max(6, Math.round(bubbleFont * 0.42));
+          return `<div style="display:flex;align-items:center;align-self:flex-start;gap:${px(5)};padding:${px(12)} ${px(16)};border-radius:${px(18)} ${px(18)} ${px(18)} ${px(5)};background:${inBubbleBg};">
+            <span style="width:${dotSz}px;height:${dotSz}px;border-radius:50%;background:${inBubbleFg};opacity:${d1};display:inline-block;"></span>
+            <span style="width:${dotSz}px;height:${dotSz}px;border-radius:50%;background:${inBubbleFg};opacity:${d2};display:inline-block;"></span>
+            <span style="width:${dotSz}px;height:${dotSz}px;border-radius:50%;background:${inBubbleFg};opacity:${d3};display:inline-block;"></span>
+          </div>`;
+        })()
+      : "";
+
+    bodyMarkup = `
+      <div style="
+        width:100%;height:100%;display:flex;align-items:center;justify-content:center;
+        background:${bgCol};font-family:${familyStack};opacity:${masterOp.toFixed(3)};
+        padding:4%;box-sizing:border-box;
+      ">
+        <div style="
+          width:${cardW}px;height:${cardH}px;border-radius:${px(28)};overflow:hidden;
+          background:${isLightBg ? "#ffffff" : "#0f172a"};
+          border:1.5px solid ${isLightBg ? "rgba(15,23,42,0.12)" : "rgba(255,255,255,0.14)"};
+          box-shadow:0 ${px(24)} ${px(64)} rgba(0,0,0,0.42);
+          display:flex;flex-direction:column;
+        ">
+          <!-- Header bar -->
+          <div style="
+            height:${headerH}px;flex-shrink:0;padding:0 ${px(18)};box-sizing:border-box;
+            background:${isLightBg ? "#f1f5f9" : "rgba(30,41,59,0.78)"};
+            border-bottom:1px solid ${isLightBg ? "rgba(15,23,42,0.08)" : "rgba(255,255,255,0.08)"};
+            display:flex;align-items:center;gap:${px(12)};
+          ">
+            <div style="
+              width:${px(34)};height:${px(34)};border-radius:50%;background:${accent};color:#ffffff;
+              display:flex;align-items:center;justify-content:center;font-weight:800;font-size:${px(15)};
+            ">${initial}</div>
+            <div>
+              <div style="font-size:${Math.max(13, Math.round(headerH * 0.28))}px;font-weight:800;color:${fgCol};line-height:1.1;">${escapeXmlText(contactName)}</div>
+              <div style="font-size:${Math.max(10, Math.round(headerH * 0.19))}px;font-weight:600;color:${showTyping ? accent : "#22c55e"};">${showTyping ? "typing..." : "online"}</div>
+            </div>
+          </div>
+          <!-- Messages viewport -->
+          <div style="flex:1;overflow:hidden;position:relative;padding:${px(16)};box-sizing:border-box;">
+            <div style="display:flex;flex-direction:column;gap:${px(12)};transform:translateY(-${scrollY}px);">
+              ${bubblesHtml}
+              ${typingHtml}
+            </div>
+          </div>
+          <!-- Input pill bar -->
+          <div style="
+            height:${footerH}px;flex-shrink:0;padding:0 ${px(16)};box-sizing:border-box;
+            display:flex;align-items:center;gap:${px(10)};
+            border-top:1px solid ${isLightBg ? "rgba(15,23,42,0.08)" : "rgba(255,255,255,0.08)"};
+          ">
+            <div style="
+              flex:1;height:${Math.round(footerH * 0.58)}px;border-radius:999px;
+              background:${isLightBg ? "#f1f5f9" : "rgba(255,255,255,0.08)"};
+              border:1px solid ${isLightBg ? "rgba(15,23,42,0.1)" : "rgba(255,255,255,0.1)"};
+              display:flex;align-items:center;padding:0 ${px(14)};
+              font-size:${Math.max(10, Math.round(footerH * 0.26))}px;color:rgba(148,163,184,0.75);
+            ">Message...</div>
+            <div style="width:${Math.round(footerH * 0.56)}px;height:${Math.round(footerH * 0.56)}px;border-radius:50%;background:${accent};color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:${px(14)};">↑</div>
+          </div>
+        </div>
+      </div>`;
   } else {
     // Custom sanitized declarative HTML/CSS/SVG with deterministic @keyframes, stagger-preserving delays, SVG Trim-Paths & runtime interpolation
     const effectiveBpm = item.bpm ?? graphic.bpm;
@@ -1010,7 +1164,8 @@ export function buildGraphicSvgDataUrl(
     graphic.preset === "step-flow" ||
     graphic.preset === "mascot" ||
     graphic.preset === "map-route" ||
-    graphic.preset === "glass-sheet";
+    graphic.preset === "glass-sheet" ||
+    graphic.preset === "chat-thread";
 
   const effectiveBpm = item.bpm ?? graphic.bpm;
   const beatVarsCss = (() => {
